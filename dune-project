@@ -1,0 +1,12 @@
+(lang dune 3.0)
+(name adapton_ml)
+(generate_opam_files true)
+(license Apache-2.0)
+(authors "Matthew Hammer")
+(source (github Adapton/adapton-ml))
+(homepage "https://adapton.org")
+(package
+ (name adapton_ml)
+ (synopsis "Adapton as an OCaml library: named cells and thunks, demanded computation graphs, change propagation")
+ (description "Fumola's Adapton primitives over OCaml data, ported from adapton-rs, with Fumola's level trees and the chunked, demand-driven incremental merge sort of Hazel report 92.")
+ (depends (ocaml (>= 4.14))))

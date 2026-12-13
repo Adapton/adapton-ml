@@ -1,0 +1,45 @@
+name: CI
+# Two jobs: the tests (the engine's, symbols hashed as Rust and Fumola hash them, and every repair of the merge sort
+# after kept removals checked against a sort from scratch); and agreement with adapton-rs, report 92's bench run in
+# both on the same inputs, every number that is not a timing compared (tools/agree.py).
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        ocaml: [ "4.14", "5.2" ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: ${{ matrix.ocaml }}
+      - run: opam install . --deps-only --with-test
+      - run: opam exec -- dune build
+      - run: ulimit -s unlimited && opam exec -- dune test
+
+  agree:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Adapton/adapton-rs
+          path: adapton-rs
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.2"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: adapton-rs
+      - name: adapton-rs's report 92 bench
+        working-directory: adapton-rs
+        run: cargo build --release --bin report92
+      - run: opam install . --deps-only && opam exec -- dune build
+      - name: The same work as adapton-rs, thunk for thunk, and every result right
+        run: python3 tools/agree.py --rust adapton-rs/target/release/report92
