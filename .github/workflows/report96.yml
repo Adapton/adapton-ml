@@ -9,6 +9,10 @@ on:
         description: "small sizes, one round (minutes)"
         type: boolean
         default: false
+      profile_only:
+        description: "only the profile of the repairs (no sweeps)"
+        type: boolean
+        default: false
 
 jobs:
   measure:
@@ -48,10 +52,12 @@ jobs:
             echo "rustc $(rustc --version)"; echo "ocaml $(opam exec -- ocamlopt -version)";
             echo "ocaml-flambda $(opam exec --switch flambda -- ocamlopt -version) flambda=$(opam exec --switch flambda -- ocamlopt -config-var flambda)"; } | tee out/report96/versions.txt
       - name: Agreement with adapton-rs, both OCaml builds
+        if: ${{ !inputs.profile_only }}
         run: |
           python3 tools/agree.py --rust adapton-rs/target/release/report92 --ocaml bins/ocaml | tee out/report96/agree-ocaml.txt
           python3 tools/agree.py --rust adapton-rs/target/release/report92 --ocaml bins/flambda | tee out/report96/agree-flambda.txt
       - name: Measure (interleaved)
+        if: ${{ !inputs.profile_only }}
         run: >
           python3 tools/report96/run.py ${{ inputs.quick && '--quick' || '' }} --out out/report96
           --arm rust=adapton-rs/target/release/report92 --arm ocaml=bins/ocaml
@@ -61,11 +67,11 @@ jobs:
         run: |
           sudo apt-get install -y linux-tools-common linux-tools-$(uname -r) || sudo apt-get install -y linux-tools-azure
           sudo sysctl kernel.perf_event_paranoid=-1
-          P=$(python3 -c "import random; print('at:' + ','.join(map(str, sorted(random.Random(96).sample(range(1, 100000), 300)))))")
+          P=$(python3 -c "import random; print('at:' + ','.join(map(str, sorted(random.Random(96).sample(range(1, 100000), 1000)))))")
           for arm in rust:adapton-rs/target/release/report92 ocaml:bins/ocaml flambda:bins/flambda; do
             n=${arm%%:*}; b=${arm#*:}
             # (full call stacks, dwarf: OCaml code keeps no frame pointers; only samples inside scratch, the repairs, count)
-            perf record -F 499 --call-graph dwarf,16384 -o perf-$n.data $b demand 100000 12 all 8 0 $P > out/report96/profile-$n-run.json
+            perf record -F 2999 --call-graph dwarf,16384 -o perf-$n.data $b demand 100000 12 all 8 0 $P > out/report96/profile-$n-run.json
             perf script -i perf-$n.data 2>/dev/null | python3 tools/report96/profile.py $n > out/report96/profile-$n.json
             head -c 1200 out/report96/profile-$n.json
           done
