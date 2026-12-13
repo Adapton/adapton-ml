@@ -4,8 +4,8 @@
 (DCG) and repaired after an edit by change propagation, with the patterns of
 [Fumola](https://github.com/Adapton/fumola)'s Adapton primitives. It is a port of
 [adapton-rs](https://github.com/Adapton/adapton-rs), with the same engine, the same level trees and the same
-demand-driven incremental merge sort, and it does the same work as adapton-rs, thunk for thunk (see
-[Agreement with adapton-rs](#agreement-with-adapton-rs)).
+demand-driven incremental merge sort, and it logs the same history as Fumola and adapton-rs on the experiments of
+[adapton-consensus](https://github.com/Adapton/adapton-consensus) (see [Consensus](#consensus)).
 
 ```ocaml
 open Adapton_ml
@@ -96,26 +96,22 @@ dune build
 Each removal runs in scratch from the first run. Each repaired result is checked against a sort from scratch of the
 edited input, after the clock stops.
 
-## Agreement with adapton-rs
+## Consensus
 
-[`tools/agree.py`](tools/agree.py) runs report 92's bench here and in adapton-rs on the same inputs. It compares every
-number that is not a timing:
+CI's `consensus` job checks this library against the **standard**: the history that Fumola, adapton-rs and adapton-ml
+agreed on for the experiments in [adapton-consensus](https://github.com/Adapton/adapton-consensus), where no
+implementation is canonical. A change that alters the history fails the job, which names the first differing item; a
+new semantics is proposed there, as a pull request updating the standard, named in this repository's `consensus-ref`
+file (normally `main`) while the three implementations follow it. See its
+[WORKFLOW.md](https://github.com/Adapton/adapton-consensus/blob/main/WORKFLOW.md).
 
-- the chunks;
-- the graph's nodes;
-- the input tree's shape;
-- the demanded prefix;
-- for each removal: the thunks run fresh, the thunks re-evaluated, the elements sorted in leaves and the elements
-  merged.
-
-On 26 runs, from 300 to 50,000 elements, K from 3 to 12, every demand and the minimum, all agree, and every result is
-right. CI runs it on every push.
+[`tools/agree.py`](tools/agree.py) still compares report 92's bench here with adapton-rs's, count for count, by hand:
 
 ```
-python3 tools/agree.py --rust ../adapton-rs/target/release/report92
+python3 tools/agree.py --rust ../adapton-rs/target/release/report92 [--history]
 ```
 
-It prints timings beside the counts, for interest only. On one laptop, one run each, OCaml 5.2 without flambda ran
+It printed timings beside the counts, for interest only. On one laptop, one run each, OCaml 5.2 without flambda ran
 about 1.5 to 3 times slower than Rust, both first runs and repairs.
 
 ## Tests
