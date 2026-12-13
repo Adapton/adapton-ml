@@ -247,8 +247,11 @@ let rec balanced_chunk_run ((xs : 'x in_chunk List.t), n, k, le, nil) =
       else
         let best, best_cell, cut = balanced_cut c.next c.symbol n in
         let left = memo (Symbol.call cut (Symbol.text "CL")) balanced_chunk_run (xs, best, k, le, nil) in
-        let right = memo (Symbol.call cut (Symbol.text "CR")) balanced_chunk_run (best_cell, n - best, k, le, nil) in
+        (* (the thunk holds n and best, as Fumola's closure does: its body computes n - best) *)
+        let right = memo (Symbol.call cut (Symbol.text "CR")) balanced_chunk_run_right (best_cell, n, best, k, le, nil) in
         within_space (Symbol.call (Symbol.text "cmerge") cut) (fun () -> chunk_merge_by (left, 0, right, 0, k, nil, le))
+
+and balanced_chunk_run_right (cell, n, best, k, le, nil) = balanced_chunk_run (cell, n - best, k, le, nil)
 
 let balanced_result (head, k, le, nil) =
   let xs = get head in
@@ -273,13 +276,14 @@ let rec chunk_tree_rec ((c : 'x chunk_list), left, parent) =
       if level_lte level parent then begin
         let right_left = out_leaf cl.name cl.chunk in
         (* (the rest forced inside the thunk, as Fumola's force (symbol-`orec1 := thunk { chunkTreeRec(force(cell.next), ..) })) *)
-        let right, next = memo (Symbol.tag cl.name "orec1") chunk_tree_rec_rest (cl.next, right_left, Some level) in
+        let right, next = memo (Symbol.tag cl.name "orec1") chunk_tree_rec_rest (cl, right_left, Some level) in
         let left2 = cell (Symbol.tag cl.name "obinary") (Binary { symbol = cl.name; level; left; right }) in
         memo (Symbol.tag cl.name "orec2") chunk_tree_rec (next, left2, parent)
       end
       else (left, c)
 
-and chunk_tree_rec_rest (next, left, parent) = chunk_tree_rec (force next, left, parent)
+(* (the whole cell, as Fumola's closure holds `cell`: its body forces cell.next) *)
+and chunk_tree_rec_rest ((cl : 'x chunk_cell), left, parent) = chunk_tree_rec (force cl.next, left, parent)
 
 (** The level tree over a sorted chunk stream up to its first chunk (after the first) whose symbol's level is above
     [l] (Fumola: [chunkStreamTreeUpToLevel]); [None] for the whole stream (Fumola: [chunkStreamTree]). *)
