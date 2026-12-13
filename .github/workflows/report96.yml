@@ -57,9 +57,13 @@ jobs:
       - name: The variant (variant_ref), built like build 2
         if: ${{ inputs.variant_ref != '' }}
         run: |
-          git fetch -q origin "${{ inputs.variant_ref }}" && git worktree add -q variant FETCH_HEAD
-          cd variant && opam exec -- dune build --profile release && cp _build/default/bin/report92.exe ../bins/variant
-          echo "variant ${{ inputs.variant_name }} $(git rev-parse HEAD)" >> ../variant.txt
+          # (outside this checkout, and built as its own root: inside it, dune takes the outer project as the workspace and
+          # finds the package defined twice. One command a line, so that any failure fails the step.)
+          git fetch -q origin "${{ inputs.variant_ref }}"
+          git worktree add -q ../variant FETCH_HEAD
+          (cd ../variant && opam exec -- dune build --root . --profile release)
+          cp ../variant/_build/default/bin/report92.exe bins/variant
+          echo "variant ${{ inputs.variant_name }} $(git -C ../variant rev-parse HEAD)" >> variant.txt
       - name: Versions
         run: |
           mkdir -p out/report96
