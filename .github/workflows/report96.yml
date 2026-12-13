@@ -13,6 +13,15 @@ on:
         description: "only the profile of the repairs (no sweeps)"
         type: boolean
         default: false
+      variant_ref:
+        description: "an adapton-ml branch or commit to measure as one more OCaml build (blank: none)"
+        default: ""
+      variant_name:
+        description: "that build's name in the data"
+        default: "ocaml-variant"
+      arms:
+        description: "the builds to measure, comma-separated (blank: all)"
+        default: ""
 
 jobs:
   measure:
@@ -45,12 +54,19 @@ jobs:
           opam install --switch flambda -y dune
           opam exec --switch flambda -- dune build --profile flambda --build-dir _build_flambda
           cp _build_flambda/default/bin/report92.exe bins/flambda
+      - name: The variant (variant_ref), built like build 2
+        if: ${{ inputs.variant_ref != '' }}
+        run: |
+          git fetch -q origin "${{ inputs.variant_ref }}" && git worktree add -q variant FETCH_HEAD
+          cd variant && opam exec -- dune build --profile release && cp _build/default/bin/report92.exe ../bins/variant
+          echo "variant ${{ inputs.variant_name }} $(git rev-parse HEAD)" >> ../variant.txt
       - name: Versions
         run: |
           mkdir -p out/report96
           { echo "adapton-ml $(git rev-parse HEAD)"; echo "adapton-rs $(git -C adapton-rs rev-parse HEAD)";
             echo "rustc $(rustc --version)"; echo "ocaml $(opam exec -- ocamlopt -version)";
-            echo "ocaml-flambda $(opam exec --switch flambda -- ocamlopt -version) flambda=$(opam exec --switch flambda -- ocamlopt -config-var flambda)"; } | tee out/report96/versions.txt
+            echo "ocaml-flambda $(opam exec --switch flambda -- ocamlopt -version) flambda=$(opam exec --switch flambda -- ocamlopt -config-var flambda)";
+            cat variant.txt 2>/dev/null || true; } | tee out/report96/versions.txt
       - name: Agreement with adapton-rs, both OCaml builds
         if: ${{ !inputs.profile_only }}
         run: |
@@ -58,17 +74,22 @@ jobs:
           python3 tools/agree.py --rust adapton-rs/target/release/report92 --ocaml bins/flambda | tee out/report96/agree-flambda.txt
       - name: Measure (interleaved)
         if: ${{ !inputs.profile_only }}
-        run: >
-          python3 tools/report96/run.py ${{ inputs.quick && '--quick' || '' }} --out out/report96
-          --arm rust=adapton-rs/target/release/report92 --arm ocaml=bins/ocaml
-          --arm ocaml-s4M=bins/ocaml,OCAMLRUNPARAM=s=4M --arm flambda=bins/flambda
+        run: |
+          all="rust=adapton-rs/target/release/report92 ocaml=bins/ocaml ocaml-s4M=bins/ocaml,OCAMLRUNPARAM=s=4M flambda=bins/flambda"
+          if [ -n "${{ inputs.variant_ref }}" ]; then all="$all ${{ inputs.variant_name }}=bins/variant"; fi
+          want=",${{ inputs.arms }},"; args=""
+          for a in $all; do n=${a%%=*}; if [ "$want" = ",," ] || [ "${want#*,$n,}" != "$want" ]; then args="$args --arm $a"; fi; done
+          echo "arms:$args"
+          python3 tools/report96/run.py ${{ inputs.quick && '--quick' || '' }} --out out/report96 $args
       - name: Profile the repairs (perf)
         continue-on-error: true
         run: |
           sudo apt-get install -y linux-tools-common linux-tools-$(uname -r) || sudo apt-get install -y linux-tools-azure
           sudo sysctl kernel.perf_event_paranoid=-1
           P=$(python3 -c "import random; print('at:' + ','.join(map(str, sorted(random.Random(96).sample(range(1, 100000), 600)))))")
-          for arm in rust:adapton-rs/target/release/report92 ocaml:bins/ocaml flambda:bins/flambda; do
+          arms="rust:adapton-rs/target/release/report92 ocaml:bins/ocaml flambda:bins/flambda"
+          if [ -n "${{ inputs.variant_ref }}" ]; then arms="$arms ${{ inputs.variant_name }}:bins/variant"; fi
+          for arm in $arms; do
             n=${arm%%:*}; b=${arm#*:}
             # (full call stacks, dwarf: OCaml code keeps no frame pointers; only samples inside scratch, the repairs, count)
             perf record -F 999 --call-graph dwarf,8192 -o perf-$n.data $b demand 100000 12 all 8 0 $P > out/report96/profile-$n-run.json
