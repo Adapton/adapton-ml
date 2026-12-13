@@ -173,45 +173,42 @@ let leaf_sorted_by name elems nil le = memo (Symbol.call (Symbol.text "chunkSort
    symbol at level K or above), the chunk so far goes out and the rest of the merge becomes a thunk named by that
    element's symbol, run only when something forces it. *)
 let rec chunk_merge_by (xc0, i0, yc0, j0, k, nil, le) =
-  let xc = ref xc0 and i = ref i0 and yc = ref yc0 and j = ref j0 in
-  let acc = ref [] and len = ref 0 in
+  (* (the chunk so far in an imperative buffer, Stdlib's Dynarray, copied once into the chunk's array; the positions in
+     the two streams carried as the loop's arguments, not kept in references) *)
+  let acc = Dynarray.create () in
   (* (the counter first, then the rest's thunk, as Fumola's chunkMerge: its poke and the thunk's put are logged in
      that order) *)
   let emit next =
-    Counters.add "chunkMerged" !len;
+    Counters.add "chunkMerged" (Dynarray.length acc);
     let next = next () in
-    let chunk = Array.of_list (Stdlib.List.rev !acc) in
+    let chunk = Dynarray.to_array acc in
     Some { chunk; name = snd chunk.(0); next }
   in
-  let rec loop () =
-    let take_x =
-      match (!xc, !yc) with
-      | None, None -> None
-      | Some _, None -> Some true
-      | None, Some _ -> Some false
-      | Some x, Some y -> Some (le (fst x.chunk.(!i)) (fst y.chunk.(!j)))
-    in
-    match take_x with
-    | None -> if !len = 0 then None else emit (fun () -> nil)
-    | Some take_x ->
-        let e = if take_x then (Option.get !xc).chunk.(!i) else (Option.get !yc).chunk.(!j) in
-        if !len > 0 && chunk_boundary (snd e) k then
-          emit (fun () -> thunk (snd e) chunk_merge_by (!xc, !i, !yc, !j, k, nil, le))
+  let rec loop xc i yc j =
+    match (xc, yc) with
+    | None, None -> if Dynarray.length acc = 0 then None else emit (fun () -> nil)
+    | _ ->
+        let take_x =
+          match (xc, yc) with
+          | Some x, Some y -> le (fst x.chunk.(i)) (fst y.chunk.(j))
+          | Some _, None -> true
+          | _ -> false
+        in
+        let e = if take_x then (Option.get xc).chunk.(i) else (Option.get yc).chunk.(j) in
+        if Dynarray.length acc > 0 && chunk_boundary (snd e) k then
+          emit (fun () -> thunk (snd e) chunk_merge_by (xc, i, yc, j, k, nil, le))
         else begin
-          acc := e :: !acc;
-          incr len;
+          Dynarray.add_last acc e;
           (* (Fumola's chunkAdvance: the next element of a chunk, or the next cell, forced) *)
-          let c, p = if take_x then (xc, i) else (yc, j) in
-          let cc = Option.get !c in
-          if !p + 1 < Array.length cc.chunk then incr p
-          else begin
-            c := force cc.next;
-            p := 0
-          end;
-          loop ()
+          if take_x then
+            let c = Option.get xc in
+            if i + 1 < Array.length c.chunk then loop xc (i + 1) yc j else loop (force c.next) 0 yc j
+          else
+            let c = Option.get yc in
+            if j + 1 < Array.length c.chunk then loop xc i yc (j + 1) else loop xc i (force c.next) 0
         end
   in
-  loop ()
+  loop xc0 i0 yc0 j0
 
 let chunk_count (xs : _ List.t) =
   let rec go n = function None -> n | Some (c : _ List.list_cell) -> go (n + 1) (get c.next) in
