@@ -10,7 +10,7 @@
    Every function here is adapton-rs's, with the same names for its thunks, the same shapes and the same costs:
    [memo name f arg] is Fumola's [force (name := thunk { .. })], the closure's captured variables the argument. *)
 
-open Adapton
+open Engine
 
 (** A level tree (Fumola: [LevelTree<X>]). *)
 type 'x level_tree =
@@ -33,7 +33,7 @@ let sticky_name = Symbol.call (Symbol.text "levelTree") (Symbol.text "stickyLeve
     the level, and its old symbol stays as an empty leaf, so that removing the element never moves the top of a
     division (report 85's sticky ancestors). Report 92 runs at K + 8. As Fumola's, the level lives in the cell
     [levelTree(stickyLevel)] (put here, in the current space), and [is_sticky] reads it with a peek, so choosing it
-    records no dependency; [Adapton.reset] clears it with the graph. *)
+    records no dependency; [Engine.reset] clears it with the graph. *)
 let set_sticky_level l = ignore (cell sticky_name (l * Symbol.level_unit))
 
 (** No sticky level (Fumola has none to call): the cell put at a level no symbol reaches. *)

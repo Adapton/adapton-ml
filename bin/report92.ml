@@ -10,7 +10,6 @@
    elements sorted in leaves, elements merged) and the graph's size are the engine's, so they can be compared with
    adapton-rs's, row for row (tools/agree.py). *)
 
-open Adapton_ml
 open Adapton
 module Lt = Level_tree
 
