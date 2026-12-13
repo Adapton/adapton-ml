@@ -500,6 +500,18 @@ let () =
       check "every step after it re-ran, none before" (!stepped = n - 1500);
       check "the tree's own repairs are few"
         ((stats ()).reevaluations - !stepped < 80));
+  test "a chunked loop (k = 3): the same sums, fewer thunks, the edited chunk re-run whole" (fun () ->
+      reset ();
+      let n = 2000 in
+      let items = Array.init n (fun i -> (Symbol.text (Printf.sprintf "s%d" i), i)) in
+      let lp = Loop.make ~name:(sym "chunky") ~k:3 items ~init:0 add_step in
+      check "first" (Loop.run lp = n * (n - 1) / 2);
+      check "about n / 8 chunks" (Loop.chunk_count lp > n / 20 && Loop.chunk_count lp < n / 4);
+      stepped := 0;
+      Loop.replace lp 1500 0;
+      check "repaired" (Loop.run lp = (n * (n - 1) / 2) - 1500);
+      check "the edited chunk from its start, and every step after"
+        (!stepped >= n - 1500 && !stepped < n - 1500 + 200));
   test "a loop: a step whose value is unchanged stops the repair" (fun () ->
       reset ();
       let n = 2000 in
