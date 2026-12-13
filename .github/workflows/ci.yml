@@ -21,9 +21,10 @@ jobs:
           ocaml-compiler: ${{ matrix.ocaml }}
       - run: opam install . --deps-only --with-test
       - run: opam exec -- dune build
-      - run: ulimit -s unlimited && opam exec -- dune test
+      - name: The tests, at the default stack (as opam-repository's CI runs them)
+        run: opam exec -- dune test
       - name: The tests in history mode
-        run: ulimit -s unlimited && ADAPTON_HISTORY=1 opam exec -- dune test --force
+        run: ADAPTON_HISTORY=1 opam exec -- dune test --force
 
   # ---- consensus: this implementation against the agreed history of Fumola, adapton-rs and adapton-ml
   # (Adapton/adapton-consensus, WORKFLOW.md). No implementation of Adapton is canonical: the standard is the history

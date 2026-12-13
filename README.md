@@ -8,7 +8,6 @@ demand-driven incremental merge sort, and it logs the same history as Fumola and
 [adapton-consensus](https://github.com/Adapton/adapton-consensus) (see [Consensus](#consensus)).
 
 ```ocaml
-open Adapton_ml
 open Adapton
 
 let double c = 2 * get c
@@ -32,6 +31,15 @@ let () =
 | `force (name := thunk { body })` | `memo(name, f, args)` | `memo name f arg` |
 | `do within space s { .. }` | `within_space(&s, \|\| ..)` | `within_space s (fun () -> ..)` |
 | `A.peek`, `A.poke`, `A.scratch`, `A.reset` | `peek`, `poke`, `scratch`, `reset` | `peek`, `poke`, `scratch`, `reset` |
+
+## Install
+
+```
+opam install adapton
+```
+
+The library is `adapton`, and `open Adapton` brings the engine's operations and its modules (`Symbol`, `History`,
+`List`, `Level_tree`, ...).
 
 ## Semantics
 

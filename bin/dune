@@ -1,5 +1,3 @@
 (executable
  (name report92)
- (public_name report92)
- (package adapton_ml)
- (libraries adapton_ml unix))
+ (libraries adapton unix))

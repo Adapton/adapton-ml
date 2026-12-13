@@ -1,7 +1,6 @@
 (* The engine's tests (adapton-rs's, ported), symbols hashed as Rust and Fumola hash them, and the merge sort: every
    repair, after removals kept one after another, checked against a sort from scratch. *)
 
-open Adapton_ml
 open Adapton
 module Lt = Level_tree
 
