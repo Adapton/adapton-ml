@@ -1,0 +1,75 @@
+name: report96
+# Hazel report 96's measurements (tools/report96/run.py): report 92's bench in adapton-rs and in adapton-ml, on one
+# runner, the builds interleaved within each round. Four arms: Rust; OCaml 5.2; the same OCaml binary with a bigger
+# minor heap (OCAMLRUNPARAM=s=4M); OCaml 5.2 with flambda at -O3. Then a profile of each language's repairs (perf).
+on:
+  workflow_dispatch:
+    inputs:
+      quick:
+        description: "small sizes, one round (minutes)"
+        type: boolean
+        default: false
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Adapton/adapton-rs
+          path: adapton-rs
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.2"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: adapton-rs
+      - name: Rust (adapton-rs's report 92 bench)
+        working-directory: adapton-rs
+        run: cargo build --release --bin report92
+      - name: OCaml 5.2
+        run: |
+          opam install . --deps-only
+          opam exec -- dune build --profile release
+          mkdir -p bins && cp _build/default/bin/report92.exe bins/ocaml
+      - name: OCaml 5.2 with flambda, -O3
+        run: |
+          opam switch create flambda ocaml-variants.5.2.0+options ocaml-option-flambda --no-switch
+          opam install --switch flambda -y dune
+          opam exec --switch flambda -- dune build --profile flambda --build-dir _build_flambda
+          cp _build_flambda/default/bin/report92.exe bins/flambda
+      - name: Versions
+        run: |
+          mkdir -p out/report96
+          { echo "adapton-ml $(git rev-parse HEAD)"; echo "adapton-rs $(git -C adapton-rs rev-parse HEAD)";
+            echo "rustc $(rustc --version)"; echo "ocaml $(opam exec -- ocamlopt -version)";
+            echo "ocaml-flambda $(opam exec --switch flambda -- ocamlopt -version) flambda=$(opam exec --switch flambda -- ocamlopt -config-var flambda)"; } | tee out/report96/versions.txt
+      - name: Agreement with adapton-rs, both OCaml builds
+        run: |
+          python3 tools/agree.py --rust adapton-rs/target/release/report92 --ocaml bins/ocaml | tee out/report96/agree-ocaml.txt
+          python3 tools/agree.py --rust adapton-rs/target/release/report92 --ocaml bins/flambda | tee out/report96/agree-flambda.txt
+      - name: Measure (interleaved)
+        run: >
+          python3 tools/report96/run.py ${{ inputs.quick && '--quick' || '' }} --out out/report96
+          --arm rust=adapton-rs/target/release/report92 --arm ocaml=bins/ocaml
+          --arm ocaml-s4M=bins/ocaml,OCAMLRUNPARAM=s=4M --arm flambda=bins/flambda
+      - name: Profile the repairs (perf)
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y linux-tools-common linux-tools-$(uname -r) || sudo apt-get install -y linux-tools-azure
+          sudo sysctl kernel.perf_event_paranoid=-1
+          P=$(python3 -c "import random; print('at:' + ','.join(map(str, sorted(random.Random(96).sample(range(1, 100000), 300)))))")
+          for arm in rust:adapton-rs/target/release/report92 ocaml:bins/ocaml flambda:bins/flambda; do
+            n=${arm%%:*}; b=${arm#*:}
+            perf record -F 1999 -g -o perf-$n.data $b demand 100000 12 all 8 0 $P > out/report96/profile-$n.json
+            perf report -i perf-$n.data --stdio --no-children --percent-limit 0.7 -g none > out/report96/profile-$n.txt
+            perf report -i perf-$n.data --stdio --children --percent-limit 2 -g none > out/report96/profile-$n-children.txt
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report96
+          path: out/report96

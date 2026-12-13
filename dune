@@ -1,0 +1,4 @@
+; the flambda profile, for a compiler built with flambda (tools/report96's third build)
+(env
+ (flambda
+  (ocamlopt_flags (:standard -O3))))

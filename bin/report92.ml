@@ -3,6 +3,7 @@
 
      report92 demand N K DEMAND STICKY_ABOVE ROUND at:p,q,...     (DEMAND: one | all | frac:F | count:M)
      report92 min N K STICKY_ABOVE ROUND at:p,q,...
+     report92 mem ARM N K STICKY_ABOVE ROUND at:p,q,...           (ARM: plain | one | frac:F | all)
 
    Each removal runs in scratch from the first run, the root's first. Every result is checked, after its clock stops,
    against a sort from scratch of the edited input. The counts per removal (thunks run fresh, thunks re-evaluated,
@@ -63,6 +64,18 @@ let rss_kb () =
   with _ -> 0
 
 let now = Unix.gettimeofday
+
+(* the GC's counts, read outside the clock: words allocated (minor heap, and straight to the major heap), words
+   promoted, minor and major collections *)
+type gcs = { minor : float; major : float; promoted : float; minors : int; majors : int }
+
+let gc () =
+  let q = Gc.quick_stat () in
+  { minor = q.minor_words; major = q.major_words -. q.promoted_words; promoted = q.promoted_words; minors = q.minor_collections; majors = q.major_collections }
+
+let gc_since g0 =
+  let g = gc () in
+  Printf.sprintf "[%.0f, %.0f, %.0f, %d, %d]" (g.minor -. g0.minor) (g.major -. g0.major) (g.promoted -. g0.promoted) (g.minors - g0.minors) (g.majors - g0.majors)
 let us t0 = int_of_float ((now () -. t0) *. 1e6)
 
 let root_at (raw : (Symbol.t * int) array) =
@@ -95,6 +108,7 @@ let demand_or_min ~min n k demand sticky_above round positions =
   let plain_sorted = plain_sort raw_vals in
   let plain = us t in
   (* the first run with a DCG *)
+  let gb = gc () in
   let tb = now () in
   let chunks = Lt.chunk_input (Lt.sticky_input raw) k in
   let total = Array.length chunks in
@@ -111,6 +125,7 @@ let demand_or_min ~min n k demand sticky_above round positions =
       (Array.length out0, is_prefix out0 plain_sorted)
   in
   let build = us tb in
+  let build_gc = gc_since gb in
   let nodes = fst (graph_size ()) in
   let leaves, depth, root_left = Lt.tree_shape (force tree) in
   let rss0 = rss_kb () in
@@ -120,6 +135,7 @@ let demand_or_min ~min n k demand sticky_above round positions =
       (fun p ->
         let s = Lt.sticky_symbol (fst raw.(p)) in
         scratch (fun () ->
+            let gr0 = gc () in
             let s0 = stats () in
             let e0 = Counters.get "chunkElements" and g0 = Counters.get "chunkMerged" in
             let t0 = now () in
@@ -136,7 +152,8 @@ let demand_or_min ~min n k demand sticky_above round positions =
             in
             if not good then wrong := true;
             let s1 = stats () in
-            ( tr,
+            let gcr = gc_since gr0 in
+            ( tr, gcr,
               Printf.sprintf "[%d, %d, %d, %d]" (s1.misses - s0.misses) (s1.reevaluations - s0.reevaluations)
                 (Counters.get "chunkElements" - e0)
                 (Counters.get "chunkMerged" - g0) )))
@@ -144,20 +161,104 @@ let demand_or_min ~min n k demand sticky_above round positions =
   in
   let ok = ok0 && not !wrong in
   let join f = String.concat ", " (Stdlib.List.map f reps) in
+  let gc_json = Printf.sprintf "\"build_gc\": %s, \"gc\": [%s], " build_gc (join (fun (_, g, _) -> g)) in
   Printf.sprintf
     "{\"n\": %d, \"K\": %d, \"mode\": \"ocaml\", \"round\": %d, \"cmp\": \"nat\", \"shape\": \"balanced\", %s%s%s\"ok\": %b, \
      \"exit\": 0, \"wrong\": %b, \"wall_s\": %.2f, \"rss_kb\": %d, \"dlevel\": %d, \"delems\": %d, \"chunks\": %d, \
      \"cells\": 0, \"nodes\": %d, \"plain\": %d, \"pmin\": %d, \"ptmin\": 0, \"ptsort\": 0, \"plazy\": 0, \"native\": 0, \
      \"build\": %d, \"leaves\": %d, \"depth\": %d, \"root_left\": %d, \"repair_us\": [%s], \"stream_us\": [%s], \"counts\": \
-     [%s], \"err\": \"\"}"
+     [%s], %s\"err\": \"\"}"
     n k round
     (if min then "" else Printf.sprintf "\"frac\": \"%s\", " demand)
     (if min then "\"min\": true, " else "")
     (if sticky_above <> 3 then Printf.sprintf "\"sticky_above\": %d, " sticky_above else "")
     ok !wrong (now () -. wall) rss0 dlevel delems total nodes plain pmin build leaves depth root_left
-    (join (fun (t, _) -> string_of_int t))
-    (join (fun (t, _) -> string_of_int t))
-    (join snd)
+    (join (fun (t, _, _) -> string_of_int t))
+    (join (fun (t, _, _) -> string_of_int t))
+    (join (fun (_, _, c) -> c))
+    gc_json
+
+(* Report 92's memory sweep (adapton-rs's `mem`): removals kept one after another, no scratch, each edit's time,
+   the graph's nodes and resident memory after it; the live heap (after a full major collection, outside the clock)
+   after the first run and after the last edit. Every kept edit is checked against the sort of what remains. *)
+let mem arm n k sticky_above round positions =
+  let wall = now () in
+  reset ();
+  reset_stats ();
+  Counters.clear ();
+  Lt.set_sticky_level (k + sticky_above);
+  let raw = Array.map (fun (i, x) -> (Symbol.nat i, x)) (Random.generate_random_input 10 n) in
+  let raw_vals = Array.map snd raw in
+  let removed = Hashtbl.create 16 in
+  let want () =
+    let v = Array.of_list (Stdlib.List.filteri (fun i _ -> not (Hashtbl.mem removed i)) (Array.to_list raw_vals)) in
+    Array.sort compare v;
+    v
+  in
+  let wrong = ref false and edits = ref [] in
+  let live () = Gc.full_major (); (Gc.stat ()).live_words in
+  let plain, build, nodes, rss0, live0 =
+    if arm = "plain" then begin
+      let t = now () in
+      ignore (plain_sort raw_vals);
+      let plain = us t in
+      let rss0 = rss_kb () in
+      let live0 = live () in
+      let cur = ref (Array.to_list raw) in
+      Stdlib.List.iter
+        (fun p ->
+          let t0 = now () in
+          cur := Stdlib.List.filter (fun (s, _) -> not (Symbol.equal s (fst raw.(p)))) !cur;
+          let last = plain_sort (Array.of_list (Stdlib.List.map snd !cur)) in
+          let t = us t0 in
+          edits := Printf.sprintf "[%d, %d, %d]" t (Array.length last) (rss_kb ()) :: !edits;
+          Hashtbl.replace removed p ();
+          if last <> want () then wrong := true)
+        positions;
+      (plain, 0, 0, rss0, live0)
+    end
+    else begin
+      let tb = now () in
+      let chunks = Lt.chunk_input (Lt.sticky_input raw) k in
+      let total = Array.length chunks in
+      let head = within_space (Symbol.text "inputList") (fun () -> cell (Symbol.text "inputHead") (List.of_array chunks)) in
+      let sorted = within_space (Symbol.text "mergeSort") (fun () -> Lt.balanced_chunk_sort_by head k nat_le) in
+      let out_tree = thunk (Symbol.text "OutTree") out_tree_body (sorted, arm, total, k) in
+      let out () = Lt.chunk_tree_vals (force out_tree) in
+      if not (is_prefix (out ()) (want ())) then wrong := true;
+      let build = us tb in
+      let nodes = fst (graph_size ()) in
+      let rss0 = rss_kb () in
+      let live0 = live () in
+      Stdlib.List.iter
+        (fun p ->
+          let s = Lt.sticky_symbol (fst raw.(p)) in
+          let t0 = now () in
+          Lt.chunk_remove head s;
+          let got = out () in
+          let t = us t0 in
+          edits := Printf.sprintf "[%d, %d, %d]" t (fst (graph_size ())) (rss_kb ()) :: !edits;
+          Hashtbl.replace removed p ();
+          if not (is_prefix got (want ())) then wrong := true)
+        positions;
+      (0, build, nodes, rss0, live0)
+    end
+  in
+  let live1 = live () in
+  let name =
+    match arm with
+    | "plain" -> "plain"
+    | "one" -> "sort one chunk"
+    | "all" -> "sort all"
+    | a when String.length a > 5 && String.sub a 0 5 = "frac:" -> "sort fraction " ^ String.sub a 5 (String.length a - 5)
+    | a -> a
+  in
+  Printf.sprintf
+    "{\"arm\": \"%s\", \"K\": %d, \"round\": %d, \"ok\": %b, \"wrong\": %b, \"exit\": 0, \"wall_s\": %.1f, \"peak_kb\": null, \
+     \"chunks\": 0, \"nodes\": %d, \"plain\": %d, \"build\": %d, \"rss0\": %d, \"live_words0\": %d, \"live_words1\": %d, \
+     \"edits\": [%s], \"err\": \"\"}"
+    name k round (not !wrong) !wrong (now () -. wall) nodes plain build rss0 live0 live1
+    (String.concat ", " (Stdlib.List.rev !edits))
 
 let positions arg =
   if String.length arg < 3 || String.sub arg 0 3 <> "at:" then failwith "at:p,q,...";
@@ -165,7 +266,9 @@ let positions arg =
     (fun s -> if s = "" then None else Some (int_of_string s))
     (String.split_on_char ',' (String.sub arg 3 (String.length arg - 3)))
 
-let usage = "report92 demand N K DEMAND STICKY_ABOVE ROUND at:p,q,... | min N K STICKY_ABOVE ROUND at:p,q,..."
+let usage =
+  "report92 demand N K DEMAND STICKY_ABOVE ROUND at:p,q,... | min N K STICKY_ABOVE ROUND at:p,q,... | mem ARM N K \
+   STICKY_ABOVE ROUND at:p,q,..."
 
 let () =
   let a = Sys.argv in
@@ -175,6 +278,7 @@ let () =
     (match p 1 with
     | "demand" -> demand_or_min ~min:false (i 2) (i 3) (p 4) (i 5) (i 6) (positions (p 7))
     | "min" -> demand_or_min ~min:true (i 2) (i 3) "one" (i 4) (i 5) (positions (p 6))
+    | "mem" -> mem (p 2) (i 3) (i 4) (i 5) (i 6) (positions (p 7))
     | _ ->
         prerr_endline usage;
         exit 2)
