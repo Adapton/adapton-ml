@@ -52,9 +52,19 @@ What OCaml changes:
   reused.
 - **The graph is persistent maps** (`Map`, `Set`) in one reference, so `scratch` saves and restores it in O(1), as
   adapton-rs's im-rc maps do.
-- **No history mode** yet. adapton-rs's `ADAPTON_HISTORY=1` has no counterpart here.
 
 Values are stored without their types (`Obj.t`), as Fumola's are dynamic. Read a name only at the type it was put with.
+
+## History mode and the event log
+
+Performance mode is the default. With `ADAPTON_HISTORY=1` (or `Adapton.set_mode History`) the engine runs Fumola's default
+mode, as adapton-rs's does: a replaced thunk's trace stays, every top-level edge and allocation stays, a name used for
+two things within one evaluation fails, and `Adapton.history ()` returns every event, node version and edge, with
+Fumola's meta-times, node ids `(space, time, meta-time)` and edge ids (from 1001). `History.to_json` writes them in the
+JSON of Fumola's `IntoJSON` (`{ "events": [...], "nodes": [...], "edges": [...] }`), values printed structurally, as
+OCaml has no types at run time. The same program logs the same history in Fumola, adapton-rs and here, up to how values
+and thunk bodies print: [adapton-consensus](https://github.com/Adapton/adapton-consensus) checks it on report 92's merge
+sort, and `dune test` checks Fumola's own tests' event lists. Counters are pokes in history mode, as Fumola's are.
 
 ## The merge sort
 
