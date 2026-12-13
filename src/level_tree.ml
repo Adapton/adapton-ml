@@ -26,15 +26,20 @@ let level_lte level = function None -> true | Some p -> level <= p
 
 (* ---- sticky levels (Fumola's setStickyLevel, isSticky, stickySymbol, stickyInput) *)
 
-let sticky : int option ref = ref None
+(* the sticky level's cell (Fumola: `levelTree(`stickyLevel)), read by name alone, as Fumola's A.peek reads it *)
+let sticky_name = Symbol.call (Symbol.text "levelTree") (Symbol.text "stickyLevel")
 
 (** Symbols at whole level [l] and above become placeholders: an element with such a symbol gets a new symbol below
     the level, and its old symbol stays as an empty leaf, so that removing the element never moves the top of a
-    division (report 85's sticky ancestors). Report 92 runs at K + 8. *)
-let set_sticky_level l = sticky := Some (l * Symbol.level_unit)
+    division (report 85's sticky ancestors). Report 92 runs at K + 8. As Fumola's, the level lives in the cell
+    [levelTree(stickyLevel)] (put here, in the current space), and [is_sticky] reads it with a peek, so choosing it
+    records no dependency; [Adapton.reset] clears it with the graph. *)
+let set_sticky_level l = ignore (cell sticky_name (l * Symbol.level_unit))
 
-let clear_sticky_level () = sticky := None
-let is_sticky s = match !sticky with Some h -> Symbol.level s >= h | None -> false
+(** No sticky level (Fumola has none to call): the cell put at a level no symbol reaches. *)
+let clear_sticky_level () = ignore (cell sticky_name max_int)
+
+let is_sticky s = match peek (cell_at sticky_name : int cell) with Some h -> Symbol.level s >= h | None -> false
 
 (** The symbol an element with sticky symbol [s] gets: the first of [s(1)], [s(2)], .. below the sticky level. *)
 let sticky_symbol s =
@@ -73,7 +78,7 @@ let from_list (l : 'x List.t) : 'x tree option =
   match l with
   | None -> None
   | Some c ->
-      let nil : 'x List.t cell = cell (Symbol.text "nilList") None in
+      let nil : 'x List.t cell = cell (Symbol.text "(nilList)") None (* Fumola: `(nilList), a quoted symbol; here the text it prints as *) in
       Some (fst (from_list_rec (c.next, leaf_of c.symbol c.element, None, nil)))
 
 (* ---- reductions (Fumola: reduceUp, reduce_) *)
@@ -88,7 +93,10 @@ let rec reduce_up t empty element binary =
 and reduce_up_gap (t, empty, element, binary) =
   match t with
   | Binary { symbol; left; right; _ } ->
-      binary symbol (reduce_up (get left) empty element binary) (reduce_up (get right) empty element binary)
+      (* (the left side first, as Rust and Fumola evaluate arguments; OCaml's own order is right to left) *)
+      let l = reduce_up (get left) empty element binary in
+      let r = reduce_up (get right) empty element binary in
+      binary symbol l r
   | _ -> assert false
 
 (** Reduce a tree in a cell (Fumola: [reduce_]): each side of a gap a thunk, [recLeft(s)] and [recRight(s)]. *)
@@ -167,8 +175,11 @@ let leaf_sorted_by name elems nil le = memo (Symbol.call (Symbol.text "chunkSort
 let rec chunk_merge_by (xc0, i0, yc0, j0, k, nil, le) =
   let xc = ref xc0 and i = ref i0 and yc = ref yc0 and j = ref j0 in
   let acc = ref [] and len = ref 0 in
+  (* (the counter first, then the rest's thunk, as Fumola's chunkMerge: its poke and the thunk's put are logged in
+     that order) *)
   let emit next =
     Counters.add "chunkMerged" !len;
+    let next = next () in
     let chunk = Array.of_list (Stdlib.List.rev !acc) in
     Some { chunk; name = snd chunk.(0); next }
   in
@@ -181,11 +192,11 @@ let rec chunk_merge_by (xc0, i0, yc0, j0, k, nil, le) =
       | Some x, Some y -> Some (le (fst x.chunk.(!i)) (fst y.chunk.(!j)))
     in
     match take_x with
-    | None -> if !len = 0 then None else emit nil
+    | None -> if !len = 0 then None else emit (fun () -> nil)
     | Some take_x ->
         let e = if take_x then (Option.get !xc).chunk.(!i) else (Option.get !yc).chunk.(!j) in
         if !len > 0 && chunk_boundary (snd e) k then
-          emit (thunk (snd e) chunk_merge_by (!xc, !i, !yc, !j, k, nil, le))
+          emit (fun () -> thunk (snd e) chunk_merge_by (!xc, !i, !yc, !j, k, nil, le))
         else begin
           acc := e :: !acc;
           incr len;
@@ -235,9 +246,12 @@ let rec balanced_chunk_run ((xs : 'x in_chunk List.t), n, k, le, nil) =
       if n <= 1 then if Array.length c.element = 0 then None else leaf_sorted_by c.symbol c.element nil le
       else
         let best, best_cell, cut = balanced_cut c.next c.symbol n in
-        let left = memo (Symbol.tag cut "CL") balanced_chunk_run (xs, best, k, le, nil) in
-        let right = memo (Symbol.tag cut "CR") balanced_chunk_run (best_cell, n - best, k, le, nil) in
+        let left = memo (Symbol.call cut (Symbol.text "CL")) balanced_chunk_run (xs, best, k, le, nil) in
+        (* (the thunk holds n and best, as Fumola's closure does: its body computes n - best) *)
+        let right = memo (Symbol.call cut (Symbol.text "CR")) balanced_chunk_run_right (best_cell, n, best, k, le, nil) in
         within_space (Symbol.call (Symbol.text "cmerge") cut) (fun () -> chunk_merge_by (left, 0, right, 0, k, nil, le))
+
+and balanced_chunk_run_right (cell, n, best, k, le, nil) = balanced_chunk_run (cell, n - best, k, le, nil)
 
 let balanced_result (head, k, le, nil) =
   let xs = get head in
@@ -247,7 +261,7 @@ let balanced_result (head, k, le, nil) =
     of input chunks divided at the highest-level gap in the middle third of each run, leaves sorted, sides merged
     lazily. [le a b] when [a] may come before [b]; the sort is stable. *)
 let balanced_chunk_sort_by (head : 'x in_chunk List.t cell) k (le : 'x -> 'x -> bool) : 'x chunk_list thunk =
-  let nil = thunk (Symbol.text "nilChunks") nil_chunks () in
+  let nil = thunk (Symbol.text "(nilChunks)") nil_chunks () (* Fumola: `(nilChunks) *) in
   thunk (Symbol.text "balancedChunkResult") balanced_result (head, k, le, nil)
 
 (* ---- the output as a level tree, and the demand (report 92, section 2.2) *)
@@ -261,18 +275,27 @@ let rec chunk_tree_rec ((c : 'x chunk_list), left, parent) =
       let level = Symbol.level cl.name in
       if level_lte level parent then begin
         let right_left = out_leaf cl.name cl.chunk in
-        let right, next = memo (Symbol.tag cl.name "orec1") chunk_tree_rec (force cl.next, right_left, Some level) in
+        (* (the rest forced inside the thunk, as Fumola's force (symbol-`orec1 := thunk { chunkTreeRec(force(cell.next), ..) })) *)
+        let right, next = memo (Symbol.tag cl.name "orec1") chunk_tree_rec_rest (cl, right_left, Some level) in
         let left2 = cell (Symbol.tag cl.name "obinary") (Binary { symbol = cl.name; level; left; right }) in
         memo (Symbol.tag cl.name "orec2") chunk_tree_rec (next, left2, parent)
       end
       else (left, c)
+
+(* (the whole cell, as Fumola's closure holds `cell`: its body forces cell.next) *)
+and chunk_tree_rec_rest ((cl : 'x chunk_cell), left, parent) = chunk_tree_rec (force cl.next, left, parent)
 
 (** The level tree over a sorted chunk stream up to its first chunk (after the first) whose symbol's level is above
     [l] (Fumola: [chunkStreamTreeUpToLevel]); [None] for the whole stream (Fumola: [chunkStreamTree]). *)
 let chunk_stream_tree_up_to ?level (c : 'x chunk_list) : 'x out_chunk tree option =
   match c with
   | None -> None
-  | Some c0 -> Some (fst (chunk_tree_rec (force c0.next, out_leaf c0.name c0.chunk, level)))
+  | Some c0 ->
+      (* (left to right, as Rust and Fumola evaluate: the rest forced, then the first leaf put; OCaml's own order for a
+         tuple's parts is right to left) *)
+      let rest = force c0.next in
+      let leaf = out_leaf c0.name c0.chunk in
+      Some (fst (chunk_tree_rec (rest, leaf, level)))
 
 let chunk_stream_tree c = chunk_stream_tree_up_to c
 

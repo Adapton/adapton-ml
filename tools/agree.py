@@ -6,6 +6,7 @@ the OCaml engine and sort did the same work as the Rust ones, thunk for thunk. E
 by each bench against a sort from scratch).
 
   python3 tools/agree.py --rust ../adapton-rs/target/release/report92      # after `dune build` here
+  python3 tools/agree.py --rust ../adapton-rs/target/release/report92 --history   # both in history mode
 
 Timings are printed beside, for interest only (one run each, at small sizes)."""
 import argparse, json, os, random, statistics, subprocess, sys
@@ -14,12 +15,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
 ap.add_argument("--rust", required=True, help="adapton-rs's report92 binary")
 ap.add_argument("--ocaml", default=os.path.join(ROOT, "_build", "default", "bin", "report92.exe"))
+ap.add_argument("--history", action="store_true", help="both engines in history mode (ADAPTON_HISTORY=1)")
 a = ap.parse_args()
 
 SAME = ["ok", "wrong", "chunks", "nodes", "leaves", "depth", "root_left", "dlevel", "delems", "counts"]
 def at(n, count): return "at:" + ",".join(map(str, sorted(random.Random(7).sample(range(1, n), count))))
 def run(b, args):
-    r = subprocess.run([b, *map(str, args)], capture_output=True, text=True)
+    env = {**os.environ, "ADAPTON_HISTORY": "1" if a.history else "0"}
+    r = subprocess.run([b, *map(str, args)], capture_output=True, text=True, env=env)
     if r.returncode: return {"ok": False, "err": r.stderr[-600:]}
     return json.loads(r.stdout.strip().splitlines()[-1])
 
@@ -42,5 +45,5 @@ for label, args in jobs:
     med = lambda x: statistics.median(x["repair_us"]) if x.get("repair_us") else float("nan")
     print(f"{label:28} {'yes' if good else 'NO':6} {o.get('build', 0) / 1000:9.1f}{r.get('build', 0) / 1000:9.1f} {med(o):10.0f}{med(r):10.0f}"
           + ("" if good else f"   differs: {diff} {o.get('err', '')}{r.get('err', '')}"), flush=True)
-print(f"{len(jobs)} runs, {bad} disagree or wrong")
+print(f"{len(jobs)} runs, {'history' if a.history else 'performance'} mode, {bad} disagree or wrong")
 sys.exit(1 if bad else 0)

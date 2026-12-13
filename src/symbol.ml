@@ -12,6 +12,7 @@ and kind =
   | Nat of int  (** a natural number, Fumola's [3] *)
   | Text of string  (** a piece of text, Fumola's [`name] *)
   | Call of t * t  (** one symbol applied to another, Fumola's [s(t)], and the name a symbol gets inside a space *)
+  | Tag of t * t  (** one symbol tagged by another, Fumola's [s-`tag] (printed [s-tag]): a node's helpers' names *)
 
 let rec print b = function
   | Nat n -> Buffer.add_string b (string_of_int n)
@@ -21,6 +22,10 @@ let rec print b = function
       Buffer.add_char b '(';
       print b a.kind;
       Buffer.add_char b ')'
+  | Tag (f, a) ->
+      print b f.kind;
+      Buffer.add_char b '-';
+      print b a.kind
 
 let to_string s =
   let b = Buffer.create 16 in
@@ -58,8 +63,8 @@ let text s = make (Text s)
 (** [call s t]: [s] applied to [t] (Fumola: [s(t)]). *)
 let call f a = make (Call (f, a))
 
-(** [s] with a tag (Fumola: [s-`tag]): a fresh name derived from [s], as a thunk's helpers are named. *)
-let tag s t = call s (text t)
+(** [s] with a tag (Fumola: [s-`tag], printed [s-tag]): a fresh name derived from [s], as a thunk's helpers are named. *)
+let tag s t = make (Tag (s, text t))
 
 (** The symbol's level, as Fumola's [prim "symbolLevel"] packs it. *)
 let level s = s.level
@@ -74,7 +79,7 @@ let rec equal a b =
      match (a.kind, b.kind) with
      | Nat x, Nat y -> x = y
      | Text x, Text y -> String.equal x y
-     | Call (f, x), Call (g, y) -> equal f g && equal x y
+     | Call (f, x), Call (g, y) | Tag (f, x), Tag (g, y) -> equal f g && equal x y
      | _ -> false
 
 (** An order by hash, then structure: arbitrary but total, for maps keyed by symbols. *)
@@ -87,13 +92,15 @@ let rec compare a b =
       match (a.kind, b.kind) with
       | Nat x, Nat y -> Int.compare x y
       | Text x, Text y -> String.compare x y
-      | Call (f, x), Call (g, y) ->
+      | Call (f, x), Call (g, y) | Tag (f, x), Tag (g, y) ->
           let c = compare f g in
           if c <> 0 then c else compare x y
       | Nat _, _ -> -1
       | _, Nat _ -> 1
       | Text _, _ -> -1
       | _, Text _ -> 1
+      | Call _, _ -> -1
+      | _, Call _ -> 1
 
 let hash s = s.h land max_int
 let pp fmt s = Format.pp_print_string fmt (to_string s)

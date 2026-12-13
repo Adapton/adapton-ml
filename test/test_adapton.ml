@@ -202,6 +202,67 @@ let () =
         kept_removals ~seed:(trial + 1) n k sticky (Array.to_list (Array.sub order 0 m))
       done)
 
+(* ---- history mode's log against Fumola's own tests' expected events (crates/fumola/tests/test_adapton_graphical.rs):
+   the same events, edge ids, node ids and meta-times, as adapton-rs's tests/history.rs checks too *)
+
+let n i m : History.node_id = { space = Some (Symbol.nat i); meta_time = m }
+let events () = (Adapton.history ()).events
+let forty_four () = 44
+let outer () = memo (Symbol.nat 2) forty_four ()
+let read c = get c
+let env_mode = !Adapton.mode
+
+let () =
+  test "history: Fumola's test_events" (fun () ->
+      Adapton.set_mode History;
+      check "44" (force (thunk (Symbol.nat 1) outer ()) = 44);
+      check "events"
+        (events ()
+        = History.
+            [
+              (1, Add_node (n 1 1)); (1, Add_edge 1001); (2, Add_edge 1002); (2, Force_begin (1002, None));
+              (3, Add_node (n 2 3)); (3, Add_edge 1003); (4, Add_edge 1004); (4, Force_begin (1004, None));
+              (5, Force_end 1004); (5, Update_edge 1004); (6, Force_end 1002); (6, Update_edge 1002);
+            ]));
+  test "history: Fumola's test_poke_events" (fun () ->
+      Adapton.set_mode History;
+      let c = Adapton.cell_at (Symbol.nat 7) in
+      poke c 1;
+      poke c 1;
+      poke c 2;
+      check "events" (events () = History.[ (1, Poke_node (n 7 1)); (3, Poke_node (n 7 3)) ]));
+  test "history: Fumola's test_poke_signals, and the repair after it" (fun () ->
+      Adapton.set_mode History;
+      let p = cell (Symbol.nat 7) 1 in
+      let t = thunk (Symbol.nat 8) read p in
+      check "1" (force t = 1);
+      poke p 2;
+      check "events"
+        (events ()
+        = History.
+            [
+              (1, Add_node (n 7 1)); (1, Add_edge 1001); (2, Add_node (n 8 2)); (2, Add_edge 1002); (3, Add_edge 1003);
+              (3, Force_begin (1003, None)); (4, Add_edge 1004); (5, Force_end 1003); (5, Update_edge 1003);
+              (6, Poke_node (n 7 6)); (6, Signaling_begin (n 7 6)); (6, Edge_signaled 1004); (6, Edge_signaled 1003);
+              (6, Signaling_end (n 7 6));
+            ]);
+      check "2" (force t = 2);
+      check "re-evaluated" (Stdlib.List.mem (History.Repair_end (n 8 2, Reevaluated)) (Stdlib.List.map snd (events ()))));
+  test "performance mode keeps no history" (fun () ->
+      Adapton.set_mode Performance;
+      let p = cell (Symbol.nat 7) 1 in
+      ignore (force (thunk (Symbol.nat 8) read p));
+      let h = Adapton.history () in
+      check "empty" (h.events = [] && h.nodes = [] && h.edges = []));
+  test "the JSON has the three parts" (fun () ->
+      Adapton.set_mode History;
+      let p = cell (Symbol.nat 7) 1 in
+      ignore (force (thunk (Symbol.nat 8) read p));
+      let j = History.to_json (Adapton.history ()) in
+      let has k = try ignore (Str.search_forward (Str.regexp_string k) j 0); true with Not_found -> false in
+      Stdlib.List.iter (fun k -> check k (has k)) [ "\"events\""; "\"nodes\""; "\"edges\""; "\"type\": \"addNode\""; "\"metaTimes\": [3, 5]" ]);
+  Adapton.set_mode env_mode
+
 let () =
   if !failures > 0 then (
     Printf.printf "%d failed\n" !failures;
