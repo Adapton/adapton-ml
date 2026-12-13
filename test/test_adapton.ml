@@ -479,6 +479,40 @@ let () =
             [ ("same-type", 0, Int 1000); ("new-type", 0, Float 1.5); ("new-type", n / 2, Float 1.5) ])
         [ 50; 200 ])
 
+(* ---- loops as level trees *)
+
+let stepped = ref 0
+let add_step before _ x = incr stepped; get before + x
+let parity_step before _ x = incr stepped; (get before + x) land 1
+
+let () =
+  test "a loop: running sums, one step changed, repaired along its paths" (fun () ->
+      Adapton.set_mode Performance;
+      reset ();
+      let n = 2000 in
+      let items = Array.init n (fun i -> (Symbol.text (Printf.sprintf "s%d" i), i)) in
+      let lp = Loop.make ~name:(sym "sums") items ~init:0 add_step in
+      check "first" (Loop.run lp = n * (n - 1) / 2);
+      stepped := 0;
+      reset_stats ();
+      Loop.replace lp 1500 0;
+      check "repaired" (Loop.run lp = (n * (n - 1) / 2) - 1500);
+      check "every step after it re-ran, none before" (!stepped = n - 1500);
+      check "the tree's own repairs are few"
+        ((stats ()).reevaluations - !stepped < 80));
+  test "a loop: a step whose value is unchanged stops the repair" (fun () ->
+      reset ();
+      let n = 2000 in
+      let items = Array.init n (fun i -> (Symbol.text (Printf.sprintf "s%d" i), i)) in
+      let lp = Loop.make ~name:(sym "parity") items ~init:0 parity_step in
+      let before = Loop.run lp in
+      stepped := 0;
+      reset_stats ();
+      Loop.replace lp 700 702;
+      check "same" (Loop.run lp = before);
+      check "only that step re-ran" (!stepped = 1);
+      check "and a path of the tree" ((stats ()).reevaluations < 60))
+
 let () =
   if !failures > 0 then (
     Printf.printf "%d failed\n" !failures;
