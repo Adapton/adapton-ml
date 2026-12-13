@@ -379,7 +379,7 @@ let () =
       let m' = H.filter m ~name:(sym "f") keep_one in
       let m'' = H.remove m' ~name:(sym "r") (key 7) in
       (* the levels on k's path to its leaf: a branch at each, then a leaf at the full depth *)
-      let rec levels node k i = match force node with H.Leaf _ -> i | H.Branch (l, r) -> levels (if H.bit k i = 0 then l else r) k (i + 1) in
+      let rec levels node k i = match get node with H.Leaf _ -> i | H.Branch (l, r) -> levels (if H.bit k i = 0 then l else r) k (i + 1) in
       check "filtered" (H.find m' (key 7) = Some 7 && H.find m' (key 8) = None);
       check "every path full length after filter and remove"
         (Stdlib.List.for_all (fun m -> Stdlib.List.for_all (fun i -> levels m.H.root (key i) 0 = depth) [ 7; 8; 30 ]) [ m'; m'' ]);
