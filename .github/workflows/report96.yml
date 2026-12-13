@@ -64,9 +64,10 @@ jobs:
           P=$(python3 -c "import random; print('at:' + ','.join(map(str, sorted(random.Random(96).sample(range(1, 100000), 300)))))")
           for arm in rust:adapton-rs/target/release/report92 ocaml:bins/ocaml flambda:bins/flambda; do
             n=${arm%%:*}; b=${arm#*:}
-            perf record -F 1999 -g -o perf-$n.data $b demand 100000 12 all 8 0 $P > out/report96/profile-$n.json
-            perf report -i perf-$n.data --stdio --no-children --percent-limit 0.7 -g none > out/report96/profile-$n.txt
-            perf report -i perf-$n.data --stdio --children --percent-limit 2 -g none > out/report96/profile-$n-children.txt
+            # (full call stacks, dwarf: OCaml code keeps no frame pointers; only samples inside scratch, the repairs, count)
+            perf record -F 499 --call-graph dwarf,16384 -o perf-$n.data $b demand 100000 12 all 8 0 $P > out/report96/profile-$n-run.json
+            perf script -i perf-$n.data 2>/dev/null | python3 tools/report96/profile.py $n > out/report96/profile-$n.json
+            head -c 1200 out/report96/profile-$n.json
           done
       - uses: actions/upload-artifact@v4
         if: always()
