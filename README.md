@@ -39,7 +39,7 @@ opam install adapton
 ```
 
 The library is `adapton`, and `open Adapton` brings the engine's operations and its modules (`Symbol`, `History`,
-`List`, `Level_tree`, ...).
+`List`, `Level_tree`, `Proj`, `Hash_trie`, ...).
 
 ## Semantics
 
@@ -89,6 +89,76 @@ thunk names, shapes and costs:
 Symbols hash exactly as Fumola's and adapton-rs's do: SipHash-1-3 with zero keys over the printed form, which is what
 Rust's `DefaultHasher` computes. So the same input gives the same levels, chunks and trees in all three.
 [`src/random.ml`](src/random.ml) makes the same random input.
+
+## Projected gets and forces
+
+A program often reads a cell or forces a thunk only to take one part of what it holds: `E[get c]`, where `E` is a field
+`[ ].x`, a component `[ ].1`, an element `[ ].(i)` or a lookup by key. `get_at c p` and `force_at t p` record the
+projection `p` on the edge, together with the projected part they saw. When the cell changes, **signaling applies the
+projection to the new value and marks the edge only if that part changed**: a more precise, eager cutoff. When a repair
+checks a projected force, it compares the projected results.
+
+```ocaml
+let px c = 10 * get_at c [ Proj.field 0 ]   (* a point's x *)
+
+let () =
+  let c = cell (Symbol.text "p") (1, 2) in
+  let t = thunk (Symbol.text "px") px c in
+  assert (force t = 10);
+  put c (1, 99);                              (* y changed: px's edge is not signaled, so it is not re-run *)
+  assert (force t = 10)
+```
+
+A projection ([`src/proj.ml`](src/proj.ml)) is data, not a closure, so the same projection can be written down in every
+implementation and in the standard. It is a path of steps applied left to right:
+
+- `Field i`: a record field, tuple component or constructor argument, by position, printed `.i`.
+- `Index i`: an array element, printed `[i]`.
+- `Key k`: in an association list, the value under the first equal key, as an option, printed `{k}`.
+- `Pick [p; q]`: several projections at once, their parts as a tuple, printed `(p, q)`.
+
+In history mode, a projected edge's JSON carries `"projection": ".0"`. An edge without a projection writes nothing new,
+so every history that uses no projection is as it was. The standard does not have projections yet.
+
+## Hash tries
+
+[`src/hash_trie.ml`](src/hash_trie.ml) gives finite maps from symbols as Adapton structures whose lookups are
+themselves incremental. It is meant for a type checker's or an interpreter's context.
+
+```ocaml
+let depth = Hash_trie.depth_for 1000 in
+let m0 = Hash_trie.empty ~name:(Symbol.text "ctx") ~depth in
+let m1 = Hash_trie.add m0 ~name:(Symbol.text "ctx-x") (Symbol.text "x") 1 in
+assert (Hash_trie.find m1 (Symbol.text "x") = Some 1)
+```
+
+The structure is William Pugh and Tim Teitelbaum's hash trie (["Incremental computation via function
+caching"](https://doi.org/10.1145/75277.75305), POPL 1989, pp. 315–328, section 6). Each bit of a key's hash says left
+or right, so a trie's shape depends on its keys alone, not on the order they were added in. The Motoko base library's
+Trie adapts it ([dfinity/motoko-base, `src/Trie.mo`](https://github.com/dfinity/motoko-base/blob/master/src/Trie.mo);
+first `stdlib/trie.as` in dfinity/motoko, 8953b59d4a, 2019-03-07). This one differs from both in three ways, each so
+that a small edit to a program makes a small change to its maps:
+
+- **Nodes are named thunks, and branches hold handles.** A node is a thunk named by the map version and its path,
+  `ctx-x(/0110)`. A branch holds its children's handles, which are names, not their contents. So a branch's contents
+  depend only on which keys' paths pass through it, and a change to a value changes one leaf and nothing above it.
+- **Lookups create their paths.** The empty map is a full tree of the chosen depth, made only where lookups go. A lookup
+  depends only on the nodes of its own path, root to leaf, through projected forces: from each branch, the child it
+  takes; from the leaf, the value under its key. A change elsewhere, even in its own leaf, signals it nothing.
+- **The depth is fixed, and no path is ever shortened.** `depth_for` chooses the depth from the expected number of keys
+  and keeps it while the average load per leaf stays between half a key and eight. Trie.mo instead splits a leaf past
+  eight keys, which moves keys and renames paths across small edits. Removing and filtering leave every path in place.
+  Trie.mo's `filter` rebuilds branches with `combineReducedNodes`, which lifts a leaf into its parent's place, so a
+  key's position stops being a function of its hash.
+
+A map is persistent: `add m ~name k v` makes a new version, named `name`, that shares every node of `m` off `k`'s path.
+The caller names the versions, say by each binding site's symbol, so that the same version gets the same name when the
+program is run again. A key's path is the low `depth` bits of its symbol's SipHash, bit 0 first. Fumola, adapton-rs
+and adapton-lean compute the same hash.
+
+The tests include Hazel report 98's statics experiment in miniature: definitions `a_i = i` and `b_i = a_i + b_(i-1)`,
+each checked in the context so far. When an edit changes `a_k`'s type, checking with the trie as the context re-checks
+`a_k` and `b_k`. Checking with an association list, passed whole, re-checks everything from `a_k` on.
 
 ## Hazel report 92's bench
 
