@@ -88,7 +88,10 @@ let rec reduce_up t empty element binary =
 and reduce_up_gap (t, empty, element, binary) =
   match t with
   | Binary { symbol; left; right; _ } ->
-      binary symbol (reduce_up (get left) empty element binary) (reduce_up (get right) empty element binary)
+      (* (the left side first, as Rust and Fumola evaluate arguments; OCaml's own order is right to left) *)
+      let l = reduce_up (get left) empty element binary in
+      let r = reduce_up (get right) empty element binary in
+      binary symbol l r
   | _ -> assert false
 
 (** Reduce a tree in a cell (Fumola: [reduce_]): each side of a gap a thunk, [recLeft(s)] and [recRight(s)]. *)
@@ -167,8 +170,11 @@ let leaf_sorted_by name elems nil le = memo (Symbol.call (Symbol.text "chunkSort
 let rec chunk_merge_by (xc0, i0, yc0, j0, k, nil, le) =
   let xc = ref xc0 and i = ref i0 and yc = ref yc0 and j = ref j0 in
   let acc = ref [] and len = ref 0 in
+  (* (the counter first, then the rest's thunk, as Fumola's chunkMerge: its poke and the thunk's put are logged in
+     that order) *)
   let emit next =
     Counters.add "chunkMerged" !len;
+    let next = next () in
     let chunk = Array.of_list (Stdlib.List.rev !acc) in
     Some { chunk; name = snd chunk.(0); next }
   in
@@ -181,11 +187,11 @@ let rec chunk_merge_by (xc0, i0, yc0, j0, k, nil, le) =
       | Some x, Some y -> Some (le (fst x.chunk.(!i)) (fst y.chunk.(!j)))
     in
     match take_x with
-    | None -> if !len = 0 then None else emit nil
+    | None -> if !len = 0 then None else emit (fun () -> nil)
     | Some take_x ->
         let e = if take_x then (Option.get !xc).chunk.(!i) else (Option.get !yc).chunk.(!j) in
         if !len > 0 && chunk_boundary (snd e) k then
-          emit (thunk (snd e) chunk_merge_by (!xc, !i, !yc, !j, k, nil, le))
+          emit (fun () -> thunk (snd e) chunk_merge_by (!xc, !i, !yc, !j, k, nil, le))
         else begin
           acc := e :: !acc;
           incr len;
@@ -272,7 +278,12 @@ let rec chunk_tree_rec ((c : 'x chunk_list), left, parent) =
 let chunk_stream_tree_up_to ?level (c : 'x chunk_list) : 'x out_chunk tree option =
   match c with
   | None -> None
-  | Some c0 -> Some (fst (chunk_tree_rec (force c0.next, out_leaf c0.name c0.chunk, level)))
+  | Some c0 ->
+      (* (left to right, as Rust and Fumola evaluate: the rest forced, then the first leaf put; OCaml's own order for a
+         tuple's parts is right to left) *)
+      let rest = force c0.next in
+      let leaf = out_leaf c0.name c0.chunk in
+      Some (fst (chunk_tree_rec (rest, leaf, level)))
 
 let chunk_stream_tree c = chunk_stream_tree_up_to c
 
