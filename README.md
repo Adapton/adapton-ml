@@ -58,8 +58,9 @@ What OCaml changes:
   function, physically, and an equal argument. Top-level functions are allocated once, so they keep a thunk's identity
   across puts. A closure made afresh never matches, so its thunk reruns after every put: correct, but nothing is
   reused.
-- **The graph is persistent maps** (`Map`, `Set`) in one reference, so `scratch` saves and restores it in O(1), as
-  adapton-rs's im-rc maps do.
+- **The graph is mutable hash tables**, keyed by symbol and by edge id. `scratch` copies them, in time linear in the
+  graph, and puts them back afterwards. (Until 2026-12-13 the graph was persistent maps, so `scratch` was O(1), as
+  adapton-rs's im-rc maps make it; the hash tables made the hash-trie experiments about 2× faster.)
 
 Values are stored without their types (`Obj.t`), as Fumola's are dynamic. Read a name only at the type it was put with.
 

@@ -211,6 +211,9 @@ let outer () = memo (Symbol.nat 2) forty_four ()
 let read c = get c
 let env_mode = !Adapton.mode
 
+(* the mode for the tests that need no history: the environment's, Fast or Performance *)
+let perf_mode = if env_mode = Adapton.History then Adapton.Performance else env_mode
+
 let () =
   test "history: Fumola's test_events" (fun () ->
       Adapton.set_mode History;
@@ -275,7 +278,7 @@ let both c = (get_at c [ Proj.pick [ [ Proj.field 0 ]; [ Proj.field 1; Proj.fiel
 
 let () =
   test "a projected get: a change to another field signals nothing" (fun () ->
-      Adapton.set_mode Performance;
+      Adapton.set_mode perf_mode;
       reset_stats ();
       let c = cell (sym "p") { x = 1; y = 2 } in
       let t = thunk (sym "px") px c in
@@ -322,7 +325,7 @@ let () =
       let count k = Stdlib.List.length (Str.split_delim (Str.regexp_string k) j) - 1 in
       check "the get's projection" (count "\"projection\": \".0\"" >= 1);
       check "the force has none" (count "\"projection\"" = count "\"projection\": \".0\"");
-      Adapton.set_mode Performance)
+      Adapton.set_mode perf_mode)
 
 (* ---- hash tries *)
 
@@ -333,7 +336,7 @@ let key i = Symbol.text (Printf.sprintf "k%d" i)
 
 let () =
   test "a hash trie agrees with Map over versions of adds and removes" (fun () ->
-      Adapton.set_mode Performance;
+      Adapton.set_mode perf_mode;
       let st = Stdlib.Random.State.make [| 7 |] in
       let universe = 300 in
       let depth = H.depth_for 150 in
@@ -487,7 +490,7 @@ let parity_step before _ x = incr stepped; (get before + x) land 1
 
 let () =
   test "a loop: running sums, one step changed, repaired along its paths" (fun () ->
-      Adapton.set_mode Performance;
+      Adapton.set_mode perf_mode;
       reset ();
       let n = 2000 in
       let items = Array.init n (fun i -> (Symbol.text (Printf.sprintf "s%d" i), i)) in
