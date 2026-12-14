@@ -211,6 +211,9 @@ let outer () = memo (Symbol.nat 2) forty_four ()
 let read c = get c
 let env_mode = !Adapton.mode
 
+(* the mode for the tests that need no history: the environment's, Fast or Performance *)
+let perf_mode = if env_mode = Adapton.History then Adapton.Performance else env_mode
+
 let () =
   test "history: Fumola's test_events" (fun () ->
       Adapton.set_mode History;
@@ -261,6 +264,285 @@ let () =
       let has k = try ignore (Str.search_forward (Str.regexp_string k) j 0); true with Not_found -> false in
       Stdlib.List.iter (fun k -> check k (has k)) [ "\"events\""; "\"nodes\""; "\"edges\""; "\"type\": \"addNode\""; "\"metaTimes\": [3, 5]" ]);
   Adapton.set_mode env_mode
+
+(* ---- projections: an edge that depends on part of a value *)
+
+type point = { x : int; y : int }
+
+let px c = 10 * (get_at c [ Proj.field 0 ] : int)
+let tfst t = (force_at t [ Proj.field 0 ] : int)
+let pair c = (get c : int * int)
+let elem c = (get_at c [ Proj.index 2 ] : string)
+let lookup c = (get_at c [ Proj.key "b" ] : int option)
+let both c = (get_at c [ Proj.pick [ [ Proj.field 0 ]; [ Proj.field 1; Proj.field 0 ] ] ] : int * int)
+
+let () =
+  test "a projected get: a change to another field signals nothing" (fun () ->
+      Adapton.set_mode perf_mode;
+      reset_stats ();
+      let c = cell (sym "p") { x = 1; y = 2 } in
+      let t = thunk (sym "px") px c in
+      check "first" (force t = 10);
+      put c { x = 1; y = 99 };
+      check "same" (force t = 10);
+      check "not re-run" ((stats ()).reevaluations = 0);
+      put c { x = 3; y = 99 };
+      check "changed" (force t = 30);
+      check "re-run once" ((stats ()).reevaluations = 1));
+  test "a projected force: a repair stops where the part is unchanged" (fun () ->
+      reset ();
+      reset_stats ();
+      let c = cell (sym "c") (1, 2) in
+      let p = thunk (sym "pair") pair c in
+      let f = thunk (sym "fst") tfst p in
+      check "first" (force f = 1);
+      put c (1, 5);
+      check "same" (force f = 1);
+      check "pair re-ran, fst did not" ((stats ()).reevaluations = 1));
+  test "projections by index, by key, and several at once" (fun () ->
+      reset ();
+      reset_stats ();
+      let a = cell (sym "a") [| "p"; "q"; "r" |] in
+      let ta = thunk (sym "elem") elem a in
+      let l = cell (sym "l") [ ("a", 1); ("b", 2) ] in
+      let tl = thunk (sym "lookup") lookup l in
+      let n = cell (sym "n") (1, (2, 3), 4) in
+      let tn = thunk (sym "both") both n in
+      check "first" (force ta = "r" && force tl = Some 2 && force tn = (1, 2));
+      put a [| "x"; "y"; "r" |];
+      put l [ ("a", 7); ("b", 2) ];
+      put n (1, (2, 9), 8);
+      check "same" (force ta = "r" && force tl = Some 2 && force tn = (1, 2));
+      check "none re-ran" ((stats ()).reevaluations = 0);
+      put l [ ("a", 7) ];
+      check "gone" (force tl = None);
+      check "one re-ran" ((stats ()).reevaluations = 1));
+  test "history: a projected edge writes its projection; others are as before" (fun () ->
+      Adapton.set_mode History;
+      let c = cell (sym "p") { x = 1; y = 2 } in
+      ignore (force (thunk (sym "px") px c));
+      let j = History.to_json (Adapton.history ()) in
+      let count k = Stdlib.List.length (Str.split_delim (Str.regexp_string k) j) - 1 in
+      check "the get's projection" (count "\"projection\": \".0\"" >= 1);
+      check "the force has none" (count "\"projection\"" = count "\"projection\": \".0\"");
+      Adapton.set_mode perf_mode)
+
+(* ---- hash tries *)
+
+module H = Hash_trie
+module SMap = Map.Make (Symbol)
+
+let key i = Symbol.text (Printf.sprintf "k%d" i)
+
+let () =
+  test "a hash trie agrees with Map over versions of adds and removes" (fun () ->
+      Adapton.set_mode perf_mode;
+      let st = Stdlib.Random.State.make [| 7 |] in
+      let universe = 300 in
+      let depth = H.depth_for 150 in
+      let m = ref (H.empty ~name:(sym "m") ~depth) and r = ref SMap.empty in
+      for v = 1 to 600 do
+        let k = key (Stdlib.Random.State.int st universe) in
+        let name = Symbol.call (sym "v") (Symbol.nat v) in
+        if Stdlib.Random.State.int st 4 = 0 then (
+          m := H.remove !m ~name k;
+          r := SMap.remove k !r)
+        else (
+          m := H.add !m ~name k v;
+          r := SMap.add k v !r);
+        if v mod 50 = 0 then begin
+          for i = 0 to universe - 1 do
+            check "find" (H.find !m (key i) = SMap.find_opt (key i) !r)
+          done;
+          check "size" (H.size !m = SMap.cardinal !r);
+          let sorted l = Stdlib.List.sort (fun (a, _) (b, _) -> Symbol.compare a b) l in
+          check "bindings" (sorted (H.bindings !m) = SMap.bindings !r)
+        end
+      done);
+  test "a hash trie's shape is its keys', whatever the order" (fun () ->
+      reset ();
+      let ks = Stdlib.List.init 100 key in
+      let build tag ks =
+        Stdlib.List.fold_left
+          (fun m k -> H.add m ~name:(Symbol.call (sym tag) k) k (Symbol.to_string k))
+          (H.empty ~name:(sym tag) ~depth:5) ks
+      in
+      check "same bindings, same order" (H.bindings (build "a" ks) = H.bindings (build "b" (Stdlib.List.rev ks))));
+  test "a hash trie's depth: chosen from the size, kept within its band" (fun () ->
+      let d = H.depth_for 1000 in
+      check "two a leaf at most" (1000 <= 2 * (1 lsl d) && 1000 > 1 lsl d);
+      check "a few more or fewer: kept" (H.depth_for ~current:d 1100 = d && H.depth_for ~current:d 600 = d);
+      check "far more: deeper" (H.depth_for ~current:d 100_000 > d);
+      check "far fewer: shallower" (H.depth_for ~current:d 10 < d));
+  test "no operation shortens a path" (fun () ->
+      reset ();
+      let depth = 6 in
+      let m = Stdlib.List.fold_left (fun m i -> H.add m ~name:(Symbol.call (sym "v") (key i)) (key i) i)
+          (H.empty ~name:(sym "m") ~depth) (Stdlib.List.init 40 Fun.id) in
+      let keep_one k _ = Symbol.equal k (key 7) in
+      let m' = H.filter m ~name:(sym "f") keep_one in
+      let m'' = H.remove m' ~name:(sym "r") (key 7) in
+      (* the levels on k's path to its leaf: a branch at each, then a leaf at the full depth *)
+      let rec levels node k i = match get node with H.Leaf _ -> i | H.Branch (_, l, r) -> levels (if H.bit k i = 0 then l else r) k (i + 1) in
+      check "filtered" (H.find m' (key 7) = Some 7 && H.find m' (key 8) = None);
+      check "every path full length after filter and remove"
+        (Stdlib.List.for_all (fun m -> Stdlib.List.for_all (fun i -> levels m.H.root (key i) 0 = depth) [ 7; 8; 30 ]) [ m'; m'' ]);
+      check "removed" (H.find m'' (key 7) = None && H.bindings m'' = []);
+      check "sizes" (H.size m = 40 && H.size m' = 1 && H.size m'' = 0));
+  test "a hash trie's size: read in one get, its readers signaled only when it changes" (fun () ->
+      reset ();
+      let sized = ref 0 in
+      let size_of m = incr sized; H.size m in
+      let base = Stdlib.List.fold_left (fun m i -> H.add m ~name:(Symbol.call (sym "v") (key i)) (key i) i)
+          (H.empty ~name:(sym "m") ~depth:4) (Stdlib.List.init 20 Fun.id) in
+      (* the last version, made again under its own name, then read by a thunk *)
+      let last k v = H.add base ~name:(sym "last") k v in
+      let m = last (key 3) 300 in
+      check "20" (memo (sym "size") size_of m = 20 && !sized = 1);
+      ignore (last (key 3) 301);
+      check "a value changed: the size's reader is not re-run" (memo (sym "size") size_of m = 20 && !sized = 1);
+      ignore (last (key 99) 1);
+      check "a key added: it is" (memo (sym "size") size_of m = 21 && !sized = 2))
+
+(* An edit beside a key signals its lookups nothing: a chain of versions, one key each, every key looked up in the
+   last; one value changed, and only that key's lookup re-runs. *)
+let found = ref 0
+let look (m, k) = incr found; H.find m k
+
+let () =
+  test "a hash trie: changing one value re-runs that key's lookups alone" (fun () ->
+      reset ();
+      let n = 400 in
+      let depth = H.depth_for n in
+      let build changed =
+        let m = ref (H.empty ~name:(sym "m") ~depth) in
+        for i = 0 to n - 1 do
+          m := H.add !m ~name:(Symbol.call (sym "v") (key i)) (key i) (if i = changed then -i else i)
+        done;
+        !m
+      in
+      let looks m = Array.init n (fun i -> memo (Symbol.call (sym "look") (key i)) look (m, key i)) in
+      let before = looks (build (-1)) in
+      found := 0;
+      reset_stats ();
+      let after = looks (build 123) in
+      check "the changed value" (after.(123) = Some (-123));
+      check "the rest" (Array.for_all Fun.id (Array.mapi (fun i v -> i = 123 || v = before.(i)) after));
+      check "one lookup re-ran" (!found = 1))
+
+(* Report 98's statics experiment, in miniature: a program of n pairs of definitions, a_i = a literal and
+   b_i = a_i + b_(i-1), each checked in the context so far; the context a hash trie, or an association list passed
+   whole. Changing a_k's type re-checks a_k and b_k with the trie, and everything from a_k on with the list. *)
+type ty = TInt | TFloat
+type expr = Int of int | Float of float | Plus of Symbol.t * Symbol.t
+
+let checked = ref 0
+
+let check_trie ((ctx, e) : ty H.t * expr) =
+  incr checked;
+  match e with
+  | Int _ -> TInt
+  | Float _ -> TFloat
+  | Plus (a, b) -> ignore (H.find ctx a, H.find ctx b); TInt (* (an error at a non-Int operand, kept local) *)
+
+let check_list ((ctx, e) : (Symbol.t * ty) Stdlib.List.t * expr) =
+  incr checked;
+  match e with
+  | Int _ -> TInt
+  | Float _ -> TFloat
+  | Plus (a, b) -> ignore (Stdlib.List.assoc_opt a ctx, Stdlib.List.assoc_opt b ctx); TInt
+
+let program n edit =
+  Stdlib.List.concat
+    (Stdlib.List.init n (fun i ->
+         let a = Symbol.text (Printf.sprintf "a%d" i) and b = Symbol.text (Printf.sprintf "b%d" i) in
+         let prev = if i = 0 then Symbol.text "zero" else Symbol.text (Printf.sprintf "b%d" (i - 1)) in
+         let lit = match edit with Some (k, e) when k = i -> e | _ -> Int i in
+         [ (a, lit); (b, Plus (a, prev)) ]))
+
+let run_trie defs =
+  let depth = H.depth_for (Stdlib.List.length defs) in
+  ignore
+    (Stdlib.List.fold_left
+       (fun ctx (x, e) ->
+         let t = memo (Symbol.call (sym "check") x) check_trie (ctx, e) in
+         H.add ctx ~name:(Symbol.call (sym "ctx") x) x t)
+       (H.empty ~name:(sym "ctx") ~depth) defs)
+
+let run_list defs =
+  ignore
+    (Stdlib.List.fold_left
+       (fun ctx (x, e) -> (x, memo (Symbol.call (sym "check-list") x) check_list (ctx, e)) :: ctx)
+       [] defs)
+
+let () =
+  test "statics in miniature: a type change re-checks its users alone with the trie" (fun () ->
+      Stdlib.List.iter
+        (fun n ->
+          Stdlib.List.iter
+            (fun (kind, k, e) ->
+              let count run =
+                reset ();
+                run (program n None);
+                checked := 0;
+                let t0 = Unix.gettimeofday () in
+                run (program n (Some (k, e)));
+                (!checked, (Unix.gettimeofday () -. t0) *. 1000.)
+              in
+              let tc, tms = count run_trie and lc, lms = count run_list in
+              Printf.printf "      %d definitions, %s edit at a%d: trie re-checks %d (%.2f ms), list %d (%.2f ms)\n%!"
+                (2 * n) kind k tc tms lc lms;
+              match kind with
+              | "same-type" -> check "same type: one each" (tc = 1 && lc = 1)
+              | _ -> check "new type: a_k and b_k with the trie, all after with the list" (tc = 2 && lc = 2 * (n - k)))
+            [ ("same-type", 0, Int 1000); ("new-type", 0, Float 1.5); ("new-type", n / 2, Float 1.5) ])
+        [ 50; 200 ])
+
+(* ---- loops as level trees *)
+
+let stepped = ref 0
+let add_step before _ x = incr stepped; get before + x
+let parity_step before _ x = incr stepped; (get before + x) land 1
+
+let () =
+  test "a loop: running sums, one step changed, repaired along its paths" (fun () ->
+      Adapton.set_mode perf_mode;
+      reset ();
+      let n = 2000 in
+      let items = Array.init n (fun i -> (Symbol.text (Printf.sprintf "s%d" i), i)) in
+      let lp = Loop.make ~name:(sym "sums") items ~init:0 add_step in
+      check "first" (Loop.run lp = n * (n - 1) / 2);
+      stepped := 0;
+      reset_stats ();
+      Loop.replace lp 1500 0;
+      check "repaired" (Loop.run lp = (n * (n - 1) / 2) - 1500);
+      check "every step after it re-ran, none before" (!stepped = n - 1500);
+      check "the tree's own repairs are few"
+        ((stats ()).reevaluations - !stepped < 80));
+  test "a chunked loop (k = 3): the same sums, fewer thunks, the edited chunk re-run whole" (fun () ->
+      reset ();
+      let n = 2000 in
+      let items = Array.init n (fun i -> (Symbol.text (Printf.sprintf "s%d" i), i)) in
+      let lp = Loop.make ~name:(sym "chunky") ~k:3 items ~init:0 add_step in
+      check "first" (Loop.run lp = n * (n - 1) / 2);
+      check "about n / 8 chunks" (Loop.chunk_count lp > n / 20 && Loop.chunk_count lp < n / 4);
+      stepped := 0;
+      Loop.replace lp 1500 0;
+      check "repaired" (Loop.run lp = (n * (n - 1) / 2) - 1500);
+      check "the edited chunk from its start, and every step after"
+        (!stepped >= n - 1500 && !stepped < n - 1500 + 200));
+  test "a loop: a step whose value is unchanged stops the repair" (fun () ->
+      reset ();
+      let n = 2000 in
+      let items = Array.init n (fun i -> (Symbol.text (Printf.sprintf "s%d" i), i)) in
+      let lp = Loop.make ~name:(sym "parity") items ~init:0 parity_step in
+      let before = Loop.run lp in
+      stepped := 0;
+      reset_stats ();
+      Loop.replace lp 700 702;
+      check "same" (Loop.run lp = before);
+      check "only that step re-ran" (!stepped = 1);
+      check "and a path of the tree" ((stats ()).reevaluations < 60))
 
 let () =
   if !failures > 0 then (
