@@ -354,6 +354,7 @@ let () =
           for i = 0 to universe - 1 do
             check "find" (H.find !m (key i) = SMap.find_opt (key i) !r)
           done;
+          check "size" (H.size !m = SMap.cardinal !r);
           let sorted l = Stdlib.List.sort (fun (a, _) (b, _) -> Symbol.compare a b) l in
           check "bindings" (sorted (H.bindings !m) = SMap.bindings !r)
         end
@@ -382,11 +383,26 @@ let () =
       let m' = H.filter m ~name:(sym "f") keep_one in
       let m'' = H.remove m' ~name:(sym "r") (key 7) in
       (* the levels on k's path to its leaf: a branch at each, then a leaf at the full depth *)
-      let rec levels node k i = match get node with H.Leaf _ -> i | H.Branch (l, r) -> levels (if H.bit k i = 0 then l else r) k (i + 1) in
+      let rec levels node k i = match get node with H.Leaf _ -> i | H.Branch (_, l, r) -> levels (if H.bit k i = 0 then l else r) k (i + 1) in
       check "filtered" (H.find m' (key 7) = Some 7 && H.find m' (key 8) = None);
       check "every path full length after filter and remove"
         (Stdlib.List.for_all (fun m -> Stdlib.List.for_all (fun i -> levels m.H.root (key i) 0 = depth) [ 7; 8; 30 ]) [ m'; m'' ]);
-      check "removed" (H.find m'' (key 7) = None && H.bindings m'' = []))
+      check "removed" (H.find m'' (key 7) = None && H.bindings m'' = []);
+      check "sizes" (H.size m = 40 && H.size m' = 1 && H.size m'' = 0));
+  test "a hash trie's size: read in one get, its readers signaled only when it changes" (fun () ->
+      reset ();
+      let sized = ref 0 in
+      let size_of m = incr sized; H.size m in
+      let base = Stdlib.List.fold_left (fun m i -> H.add m ~name:(Symbol.call (sym "v") (key i)) (key i) i)
+          (H.empty ~name:(sym "m") ~depth:4) (Stdlib.List.init 20 Fun.id) in
+      (* the last version, made again under its own name, then read by a thunk *)
+      let last k v = H.add base ~name:(sym "last") k v in
+      let m = last (key 3) 300 in
+      check "20" (memo (sym "size") size_of m = 20 && !sized = 1);
+      ignore (last (key 3) 301);
+      check "a value changed: the size's reader is not re-run" (memo (sym "size") size_of m = 20 && !sized = 1);
+      ignore (last (key 99) 1);
+      check "a key added: it is" (memo (sym "size") size_of m = 21 && !sized = 2))
 
 (* An edit beside a key signals its lookups nothing: a chain of versions, one key each, every key looked up in the
    last; one value changed, and only that key's lookup re-runs. *)

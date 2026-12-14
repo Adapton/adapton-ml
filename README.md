@@ -130,7 +130,8 @@ themselves incremental. It is meant for a type checker's or an interpreter's con
 let depth = Hash_trie.depth_for 1000 in
 let m0 = Hash_trie.empty ~name:(Symbol.text "ctx") ~depth in
 let m1 = Hash_trie.add m0 ~name:(Symbol.text "ctx-x") (Symbol.text "x") 1 in
-assert (Hash_trie.find m1 (Symbol.text "x") = Some 1)
+assert (Hash_trie.find m1 (Symbol.text "x") = Some 1);
+assert (Hash_trie.size m1 = 1)
 ```
 
 The structure is William Pugh and Tim Teitelbaum's hash trie (["Incremental computation via function
@@ -140,12 +141,18 @@ Trie adapts it ([dfinity/motoko-base, `src/Trie.mo`](https://github.com/dfinity/
 first `stdlib/trie.as` in dfinity/motoko, 8953b59d4a, 2019-03-07). This one differs from both in three ways, each so
 that a small edit to a program makes a small change to its maps:
 
-- **Nodes are named thunks, and branches hold handles.** A node is a thunk named by the map version and its path,
-  `ctx-x(/0110)`. A branch holds its children's handles, which are names, not their contents. So a branch's contents
-  depend only on which keys' paths pass through it, and a change to a value changes one leaf and nothing above it.
-- **Lookups create their paths.** The empty map is a full tree of the chosen depth, made only where lookups go. A lookup
-  depends only on the nodes of its own path, root to leaf, through projected forces: from each branch, the child it
-  takes; from the leaf, the value under its key. A change elsewhere, even in its own leaf, signals it nothing.
+- **Nodes are cells, and branches hold handles.** A node is a cell named by the map version and its path,
+  `ctx-x(/0110)`. A branch holds its children's handles, which are names, not their contents. So a change to a value
+  changes one leaf and nothing above it, and a put of equal contents signals nothing. (Thunks would always signal the
+  edges that forced them, their new result not yet known.)
+- **Every path exists before any lookup follows it.** The empty map is a full tree of the chosen depth, built whole. A
+  lookup depends only on the nodes of its own path, root to leaf, through projected gets: from each branch, the child it
+  takes; from the leaf, the value under its key. A change elsewhere, even in its own leaf, signals it nothing. Cells are
+  read only by gets, never by peeking, which would leave a dependency unrecorded.
+- **Sizes are kept in the nodes.** Every node carries its subtree's number of keys, first, as a level tree keeps aux
+  data: `size m` is one projected get of the root's count, in constant time, and a reader of the size is signaled only
+  when the count changes, not when a value does. A new version's nodes on its key's path are made anew anyway, so the
+  counts cost nothing extra.
 - **The depth is fixed, and no path is ever shortened.** `depth_for` chooses the depth from the expected number of keys
   and keeps it while the average load per leaf stays between half a key and eight. Trie.mo instead splits a leaf past
   eight keys, which moves keys and renames paths across small edits. Removing and filtering leave every path in place.
