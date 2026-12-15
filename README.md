@@ -58,9 +58,15 @@ What OCaml changes:
   function, physically, and an equal argument. Top-level functions are allocated once, so they keep a thunk's identity
   across puts. A closure made afresh never matches, so its thunk reruns after every put: correct, but nothing is
   reused.
-- **The graph is mutable hash tables**, keyed by symbol and by edge id. `scratch` copies them, in time linear in the
-  graph, and puts them back afterwards. (Until 2026-12-13 the graph was persistent maps, so `scratch` was O(1), as
-  adapton-rs's im-rc maps make it; the hash tables made the hash-trie experiments about 2× faster.)
+- **The graph is objects that point at one another**, as Jane Street's Incremental's nodes do: one table (open
+  addressing) from names to slots, each slot holding its node and the edges that read it, each edge pointing at its
+  target's slot, each trace an array of edges. `scratch` runs its function on a copy of the graph, made in time linear
+  in the graph, and puts the original back. (Until 2026-12-13 the graph was persistent maps, so `scratch` was O(1), as
+  adapton-rs's im-rc maps make it; then four hash tables, about 2× faster on the hash-trie experiments; the pointers,
+  2026-12-14, are another 2.3× on the merge sort's first run and 18× on its repairs.)
+- **Performance mode keeps less than Fumola's**: the top level records no edge (as Incremental's observers do: such
+  an edge could never be repaired), and a thunk re-evaluated takes up its old edges again where it reads the same
+  names in the same order. Neither changes a result. History mode keeps every edge, as before.
 
 Values are stored without their types (`Obj.t`), as Fumola's are dynamic. Read a name only at the type it was put with.
 
