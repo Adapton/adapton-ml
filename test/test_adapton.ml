@@ -550,19 +550,28 @@ let lt_space = Symbol.text "inputTree"
 let lt_in_tree (k, head) = within_space lt_space (fun () -> List_tree.from_list k head)
 let lt_out_a t = within_space (Symbol.text "outputTree") (fun () -> List_tree.out_tree (force t))
 let lt_out_b root = within_space (Symbol.text "outputTree") (fun () -> List_tree.out_tree (get root))
+let lt_le (a : int) b = a <= b
+let lt_sort_a (k, t) = within_space (Symbol.text "outputTree") (fun () -> List_tree.sort_tree k lt_le (force t))
+let lt_sort_b (k, root) = within_space (Symbol.text "outputTree") (fun () -> List_tree.sort_tree k lt_le (get root))
 let show_int = string_of_int
 
 (* one run: n elements chunked at k, [edits] (position, Some value to replace or None to remove), in mode A (edits on
    the list, the tree and the output repaired) or B (edits on the tree, the output repaired); after each, the tree is
    checked against a build from scratch and the output against the edited elements *)
-let lt_run ~tree_edits n k seed edits =
+let lt_run ?(sort = false) ~tree_edits n k seed edits =
   reset ();
   let raw = Array.map (fun (i, x) -> (Symbol.nat i, x)) (Random.generate_random_input seed n) in
   let head = within_space (Symbol.text "inputList") (fun () -> cell (Symbol.text "inputHead") (List.of_array raw)) in
   ignore (List_tree.make_nil ());
   let in_tree = thunk (Symbol.text "InTree") lt_in_tree (k, head) in
   let root = timed "inputTree" (fun () -> if tree_edits then Some (cell (Symbol.text "treeRoot") (force in_tree)) else (ignore (force in_tree); None)) in
-  let out = match root with Some r -> thunk (Symbol.text "OutTree") lt_out_b r | None -> thunk (Symbol.text "OutTree") lt_out_a in_tree in
+  let out =
+    match (root, sort) with
+    | Some r, false -> thunk (Symbol.text "OutTree") lt_out_b r
+    | None, false -> thunk (Symbol.text "OutTree") lt_out_a in_tree
+    | Some r, true -> thunk (Symbol.text "OutTree") lt_sort_b (k, r)
+    | None, true -> thunk (Symbol.text "OutTree") lt_sort_a (k, in_tree)
+  in
   timed "outputTree" (fun () -> ignore (force out));
   let pos_tbl = Hashtbl.create n in
   Array.iteri (fun i (s, _) -> Hashtbl.replace pos_tbl s i) raw;
@@ -574,7 +583,9 @@ let lt_run ~tree_edits n k seed edits =
     let items = Stdlib.List.filter_map (fun i -> if alive.(i) then Some (fst raw.(i), value.(i)) else None) (Stdlib.List.init n Fun.id) in
     let items = Array.of_list items in
     let got = List_tree.peek_out_vals (force out) in
-    check (what ^ ": output") (got = Array.map snd items);
+    let want = Array.map snd items in
+    if sort then Array.stable_sort compare want;
+    check (what ^ ": output") (got = want);
     let t = match root with Some r -> peek r | None -> peek_thunk in_tree in
     let txt = match t with Some (Some t) -> List_tree.peek_text ~show:show_int t | Some None -> "-" | None -> "?" in
     let want = List_tree.scratch_text ~show:show_int k items in
@@ -604,7 +615,7 @@ let lt_run ~tree_edits n k seed edits =
     edits
 
 let () =
-  test "list-tree: tree edits and list edits each agree with a build from scratch" (fun () ->
+  test "list-tree: tree edits and list edits each agree with a build from scratch; the merge sort on it, with a sort" (fun () ->
       let rng = Stdlib.Random.State.make [| 7 |] in
       for trial = 0 to 239 do
         let n = 1 + Stdlib.Random.State.int rng (if trial < 120 then 12 else 300) in
@@ -616,6 +627,8 @@ let () =
         if trial mod 6 = 0 then set_mode History;
         lt_run ~tree_edits:true n k trial edits;
         lt_run ~tree_edits:false n k trial edits;
+        lt_run ~sort:true ~tree_edits:true n k trial edits;
+        lt_run ~sort:true ~tree_edits:false n k trial edits;
         set_mode Performance
       done)
 

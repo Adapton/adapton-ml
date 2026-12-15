@@ -89,7 +89,7 @@ again, each by a DCG: an edit to the list repairs the tree, and an edit to the t
 tree's own edits (`remove`, `replace`) find their place by descending from the root, and put exactly the cells that
 editing the list and building the tree again from scratch would hold, so a program can edit its input as a tree and
 still get back the list it stands for. The test checks both ways of editing against a build from scratch, after every
-edit (240 runs, up to 300 elements, K from 0 to 3). It is the merge sort's precursor in the standard (the experiments
+edit (240 runs, up to 300 elements, K from 0 to 3). It is the merge sort's treeFromList preparation step in the standard (the experiments
 `listtree-list` and `listtree-tree`).
 
 ## The merge sort

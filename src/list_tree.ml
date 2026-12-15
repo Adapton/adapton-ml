@@ -77,7 +77,7 @@ let from_list k (head : 'x List.t cell) : 'x tree option =
 
 (* The output is the merge sort's with an append where it merges: Level_tree.reduce_up over the input tree, each leaf
    one cell of a chunk stream (Level_tree.chunk_cell), each node its left stream lazily appended to its right one, then
-   Level_tree.chunk_stream_tree over the stream. So the precursor exercises the merge sort's whole shape, its merges
+   Level_tree.chunk_stream_tree over the stream. So the treeFromList preparation step exercises the merge sort's whole shape, its merges
    aside. *)
 
 (* the end of every stream: the thunk [(nilChunks)], which the program makes once, outside any space ([make_nil]) *)
@@ -108,6 +108,44 @@ let stream (t : 'x tree option) : 'x Level_tree.chunk_list =
 
 (** The output: the level tree over the stream (Fumola: [ListTree.outTree]), as the merge sort makes its output. *)
 let out_tree (t : 'x tree option) : 'x Level_tree.out_chunk Level_tree.tree option = Level_tree.chunk_stream_tree (stream t)
+
+(* ---- the merge sort: the same shape, a merge where the append was *)
+
+(* Level_tree.reduce_up with an environment [env] passed to the leaf and node functions, inside each node's memo
+   argument (so the functions stay static and a node's thunk is reused when nothing it holds changed); the thunks are
+   reduce_up's, named by the nodes' symbols *)
+let rec reduce_env t env empty element binary =
+  match t with
+  | Level_tree.Empty -> empty
+  | Level_tree.Element (s, x) -> element env s x
+  | Level_tree.Binary { symbol; _ } -> memo symbol reduce_env_gap (t, env, empty, element, binary)
+
+and reduce_env_gap (t, env, empty, element, binary) =
+  match t with
+  | Level_tree.Binary { left; right; symbol; _ } ->
+      (* (the left side first, as Rust and Fumola evaluate) *)
+      let l = reduce_env (get left) env empty element binary in
+      let r = reduce_env (get right) env empty element binary in
+      binary env symbol l r
+  | _ -> assert false
+
+(* a leaf: its chunk sorted (Level_tree.leaf_sorted_by, the thunk chunkSort(head)) *)
+let sort_leaf ((_k, le) : int * ('x -> 'x -> bool)) (head : Symbol.t) (chunk : 'x chunk) : 'x Level_tree.chunk_list =
+  Level_tree.leaf_sorted_by head chunk (thunk_at nil_name) le
+
+(* a node: its sides' sorted streams merged lazily (Level_tree.chunk_merge_by), within cmerge(symbol) *)
+let sort_binary ((k, le) : int * ('x -> 'x -> bool)) (symbol : Symbol.t) xs ys =
+  within_space (Symbol.call (Symbol.text "cmerge") symbol) (fun () -> Level_tree.chunk_merge_by (xs, 0, ys, 0, k, thunk_at nil_name, le))
+
+(** The tree's elements sorted, as a chunk stream (Fumola: [ListTree.sortedStream]): reduceUp, each leaf's chunk
+    sorted, each node merging its sides lazily, the merged stream re-cut into chunks at whole level [k]. [le a b] when
+    [a] may come before [b]; the sort is stable. *)
+let sorted_stream k (le : 'x -> 'x -> bool) (t : 'x tree option) : 'x Level_tree.chunk_list =
+  match t with None -> None | Some t -> reduce_env (get t) (k, le) None sort_leaf sort_binary
+
+(** The merge sort's output: the level tree over the sorted stream (Fumola: [ListTree.sortTree]). *)
+let sort_tree k le (t : 'x tree option) : 'x Level_tree.out_chunk Level_tree.tree option =
+  Level_tree.chunk_stream_tree (sorted_stream k le t)
 
 (** The elements of an output tree, in order, read with [peek] (Fumola: [ListTree.peekVals]): a correctness check,
     outside the semantics, recording no edge. *)
