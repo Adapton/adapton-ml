@@ -169,49 +169,66 @@ let leaf_sort (name, (elems : 'x in_chunk), nil, le) =
 
 let leaf_sorted_by name elems nil le = memo (Symbol.call (Symbol.text "chunkSort") name) leaf_sort (name, elems, nil, le)
 
+(* the [len] elements of [rev], the last first, as an array in order *)
+let array_of_rev len rev =
+  match rev with
+  | [] -> [||]
+  | last :: _ ->
+      let a = Array.make len last in
+      let rec fill i = function
+        | [] -> a
+        | e :: rest ->
+            Array.unsafe_set a i e;
+            fill (i - 1) rest
+      in
+      fill (len - 1) rev
+
 (* Two sorted chunk streams merged a chunk at a time (Fumola: chunkMergeBy): when the next element starts a chunk (its
    symbol at level K or above), the chunk so far goes out and the rest of the merge becomes a thunk named by that
-   element's symbol, run only when something forces it. *)
+   element's symbol, run only when something forces it.
+
+   The loop's state is its arguments: [xc] and [yc] the streams' current cells, [i] and [j] the places in their
+   chunks, [acc] the chunk so far (the last element first) and [len] its length. It is the hottest loop of a repair,
+   so it keeps no state in refs that a closure captures: each write to one was a store through the heap (and, for
+   a pointer, a write barrier). *)
 let rec chunk_merge_by (xc0, i0, yc0, j0, k, nil, le) =
-  let xc = ref xc0 and i = ref i0 and yc = ref yc0 and j = ref j0 in
-  let acc = ref [] and len = ref 0 in
-  (* (the counter first, then the rest's thunk, as Fumola's chunkMerge: its poke and the thunk's put are logged in
-     that order) *)
-  let emit next =
-    Counters.add "chunkMerged" !len;
-    let next = next () in
-    let chunk = Array.of_list (Stdlib.List.rev !acc) in
+  let bound = k * Symbol.level_unit in
+  (* a chunk goes out. Its callers bump the counter first, then put the rest's thunk ([next]), as Fumola's chunkMerge:
+     its poke and the thunk's put are logged in that order *)
+  let emit acc len next =
+    let chunk = array_of_rev len acc in
     Some { chunk; name = snd chunk.(0); next }
   in
-  let rec loop () =
-    let take_x =
-      match (!xc, !yc) with
-      | None, None -> None
-      | Some _, None -> Some true
-      | None, Some _ -> Some false
-      | Some x, Some y -> Some (le (fst x.chunk.(!i)) (fst y.chunk.(!j)))
-    in
-    match take_x with
-    | None -> if !len = 0 then None else emit (fun () -> nil)
-    | Some take_x ->
-        let e = if take_x then (Option.get !xc).chunk.(!i) else (Option.get !yc).chunk.(!j) in
-        if !len > 0 && chunk_boundary (snd e) k then
-          emit (fun () -> thunk (snd e) chunk_merge_by (!xc, !i, !yc, !j, k, nil, le))
+  let rec loop xc i yc j acc len =
+    match (xc, yc) with
+    | None, None ->
+        if len = 0 then None
         else begin
-          acc := e :: !acc;
-          incr len;
+          Counters.add "chunkMerged" len;
+          emit acc len nil
+        end
+    | _ ->
+        let from_x =
+          match (xc, yc) with Some x, Some y -> le (fst x.chunk.(i)) (fst y.chunk.(j)) | Some _, None -> true | None, _ -> false
+        in
+        let cc = match if from_x then xc else yc with Some cc -> cc | None -> assert false in
+        let p = if from_x then i else j in
+        let e = cc.chunk.(p) in
+        if len > 0 && Symbol.level (snd e) >= bound then begin
+          Counters.add "chunkMerged" len;
+          emit acc len (thunk (snd e) chunk_merge_by (xc, i, yc, j, k, nil, le))
+        end
+        else begin
+          let acc = e :: acc in
+          let len = len + 1 in
           (* (Fumola's chunkAdvance: the next element of a chunk, or the next cell, forced) *)
-          let c, p = if take_x then (xc, i) else (yc, j) in
-          let cc = Option.get !c in
-          if !p + 1 < Array.length cc.chunk then incr p
-          else begin
-            c := force cc.next;
-            p := 0
-          end;
-          loop ()
+          if p + 1 < Array.length cc.chunk then if from_x then loop xc (p + 1) yc j acc len else loop xc i yc (p + 1) acc len
+          else
+            let rest = force cc.next in
+            if from_x then loop rest 0 yc j acc len else loop xc i rest 0 acc len
         end
   in
-  loop ()
+  loop xc0 i0 yc0 j0 [] 0
 
 let chunk_count (xs : _ List.t) =
   let rec go n = function None -> n | Some (c : _ List.list_cell) -> go (n + 1) (get c.next) in
