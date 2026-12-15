@@ -62,8 +62,9 @@ What OCaml changes:
   addressing) from names to slots, each slot holding its node and the edges that read it, each edge pointing at its
   target's slot, each trace an array of edges. `scratch` runs its function on a copy of the graph, made in time linear
   in the graph, and puts the original back. (Until 2026-12-13 the graph was persistent maps, so `scratch` was O(1), as
-  adapton-rs's im-rc maps make it; then four hash tables, about 2× faster on the hash-trie experiments; the pointers,
-  2026-12-14, are another 2.3× on the merge sort's first run and 18× on its repairs.)
+  adapton-rs's im-rc maps make it; then four hash tables, about 2× faster on the hash-trie experiments; the pointers
+  and the other changes of 2026-12-14 (Adapton/adapton-ml#4) another 2.3× on the merge sort's first run and 18× on its
+  repairs.)
 - **Performance mode keeps less than Fumola's**: the top level records no edge (as Incremental's observers do: such
   an edge could never be repaired), and a thunk re-evaluated takes up its old edges again where it reads the same
   names in the same order. Neither changes a result. History mode keeps every edge, as before.
