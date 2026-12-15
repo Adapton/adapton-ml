@@ -42,14 +42,6 @@ let run (b : body) : value = (Obj.obj b.f : Obj.t -> Obj.t) b.arg
 
 let same_body a b = a.f == b.f && same_value a.arg b.arg
 
-type alloc = A_cell of value | A_thunk of body * Symbol.t option
-
-type action =
-  | Get of value * Proj.t  (** a cell read, with the value seen, projected (Proj: the empty path for all of it) *)
-  | Force of value option * Proj.t
-      (** a thunk forced, with the result seen, projected ([None] while the force is under way) *)
-  | Put of alloc  (** an allocation: a put under this name, with what it put *)
-
 (* The graph's objects point at one another, as Jane Street's Incremental's nodes do: a name is looked up in a hash
    table once, to find its slot, and from there an edge reaches its target's slot, a slot its readers, and a thunk its
    trace, all by pointer. No edge is looked up by its id. *)
@@ -67,6 +59,13 @@ type edge = {
 
 (* a name's place in the graph: what it holds now, and every live edge that reads it, in the order made (ids
    ascending) *)
+(* (each with no wrapper block: no [Some] around a force's result, and an allocation's node is the node put) *)
+and action =
+  | Get of value * Proj.t  (** a cell read, with the value seen, projected (Proj: the empty path for all of it) *)
+  | Forced of value * Proj.t  (** a thunk forced, with the result seen, projected *)
+  | Forcing of Proj.t  (** a thunk's force under way *)
+  | Put of node  (** an allocation: a put under this name, with what it put (its body and space, for a thunk) *)
+
 (* (history) what only history mode logs of an edge: kept apart, so that an edge in performance mode is 8 words *)
 and hist = {
   source_meta : int;  (** the meta-time of its source thunk's version (0 for the top level) *)
@@ -82,12 +81,13 @@ and slot = {
   mutable dead : int;
 }
 
+(* (its result and trace set in place when it is evaluated, not a copy of the record made) *)
 and thunk_node = {
   body : body;
   space : Symbol.t option;
-  result : value option;
-  result_meta : int;  (** (history) the meta-time the result was made at *)
-  trace : edge array;
+  mutable result : value option;
+  mutable result_meta : int;  (** (history) the meta-time the result was made at *)
+  mutable trace : edge array;
 }
 
 and node = N_cell of value | N_thunk of thunk_node | N_none  (** (a slot's before its first put) *)
@@ -330,10 +330,11 @@ let edge_record (x : edge) : History.edge =
   let action : History.action =
     match x.action with
     | Get (v, p) -> A_get (History.show v, proj_text p)
-    | Force (None, p) -> A_force_begin (body_of x.target, proj_text p)
-    | Force (Some v, p) -> A_force (body_of x.target, History.show v, proj_text p)
-    | Put (A_cell v) -> A_put (History.show v)
-    | Put (A_thunk (b, _)) -> A_put (show_body b)
+    | Forcing p -> A_force_begin (body_of x.target, proj_text p)
+    | Forced (v, p) -> A_force (body_of x.target, History.show v, proj_text p)
+    | Put (N_cell v) -> A_put (History.show v)
+    | Put (N_thunk t) -> A_put (show_body t.body)
+    | Put N_none -> A_put ""
   in
   {
     source = { space = source_name x; meta_time = x.hist.source_meta };
@@ -392,7 +393,7 @@ let detached =
     id = 0;
     source = nowhere;
     target = nowhere;
-    action = Force (None, []);
+    action = Forcing [];
     hist = no_hist;
     signaled = false;
     live = false;
@@ -429,12 +430,11 @@ let new_edge ?meta_begin (target : slot) target_meta action =
   log_edge x;
   x
 
-let alloc_of = function N_cell v -> A_cell v | N_thunk t -> A_thunk (t.body, t.space) | N_none -> fail "a put of nothing"
-
-let alloc_same a n =
+(* the same contents: equal values, or thunks of the same function, an equal argument and the same space *)
+let alloc_same (a : node) (n : node) =
   match (a, n) with
-  | A_cell x, N_cell y -> same_value x y
-  | A_thunk (b, s), N_thunk t -> Option.equal Symbol.equal s t.space && same_body b t.body
+  | N_cell x, N_cell y -> same_value x y
+  | N_thunk a, N_thunk b -> Option.equal Symbol.equal a.space b.space && same_body a.body b.body
   | _ -> false
 
 let edge_signaled (x : edge) = x.live && x.signaled
@@ -461,7 +461,7 @@ let set_signaled (x : edge) b =
 let signal (target : slot) (fresh : value option) (from : History.node_id) =
   let observed =
     readers_exists
-      (fun x -> match x.action with Get _ | Force _ -> true | Put _ -> x.source != nowhere)
+      (fun x -> match x.action with Get _ | Forced _ | Forcing _ -> true | Put _ -> x.source != nowhere)
       target
   in
   if observed then begin
@@ -482,7 +482,7 @@ let signal (target : slot) (fresh : value option) (from : History.node_id) =
                   (match p with
                   | [] -> ( match fresh with None -> true | Some n -> not (same_value seen n))
                   | _ -> ( match Option.bind fresh (Proj.apply p) with None -> true | Some n -> not (same_value seen n)))
-              | Force _ -> true
+              | Forced _ | Forcing _ -> true
               | Put a ->
                   (not forces_only) && edge.source != nowhere
                   && (match now with N_none -> false | n -> not (alloc_same a n))
@@ -531,12 +531,7 @@ let put_node ?(poke = false) id node =
     match s.node with
     | N_none -> (false, false)
     | old ->
-        let same =
-          match (old, node) with
-          | N_cell a, N_cell b -> same_value a b
-          | N_thunk a, N_thunk b -> Option.equal Symbol.equal a.space b.space && same_body a.body b.body
-          | _ -> false
-        in
+        let same = alloc_same old node in
         if (not same) && en.history_on then check_double_use s node;
         (if (not same) && not en.history_on then match old with N_thunk t -> Array.iter remove_edge t.trace | N_cell _ | N_none -> ());
         (true, same)
@@ -544,7 +539,7 @@ let put_node ?(poke = false) id node =
   if log_on then
     Printf.eprintf "put %s: %s\n" (Symbol.to_string id) (if same then "same, kept" else if existed then "replaced" else "new");
   if same then begin
-    if records_alloc then ev (History.Add_edge (new_edge s (version id) (Put (alloc_of node))).id)
+    if records_alloc then ev (History.Add_edge (new_edge s (version id) (Put node)).id)
   end
   else begin
     node_set s node;
@@ -555,7 +550,7 @@ let put_node ?(poke = false) id node =
     if poke then ev (History.Poke_node nid)
     else begin
       ev (History.Add_node nid);
-      if records_alloc then ev (History.Add_edge (new_edge s m (Put (alloc_of node))).id)
+      if records_alloc then ev (History.Add_edge (new_edge s m (Put node)).id)
     end;
     if existed then signal s (match node with N_cell v -> Some v | N_thunk _ | N_none -> None) nid
   end
@@ -655,7 +650,7 @@ let rec force_slot ?repairing ?(proj = Proj.none) (s : slot) (t : thunk_node) : 
         | None when observing () -> detached
         | None ->
             let seen = match proj with [] -> r | _ -> ( match Proj.apply proj r with Some x -> x | None -> r) in
-            new_edge s m (Force (Some seen, proj))
+            new_edge s m (Forced (seen, proj))
       in
       ev (History.Force_begin (demand.id, Some t.result_meta));
       if not (any_signaled t.trace) then begin
@@ -675,7 +670,7 @@ let rec force_slot ?repairing ?(proj = Proj.none) (s : slot) (t : thunk_node) : 
         | Some x -> x
         | None when observing () -> detached
         | None ->
-            let x = new_edge s m (Force (None, proj)) in
+            let x = new_edge s m (Forcing proj) in
             ev (History.Add_edge x.id);
             x
       in
@@ -709,14 +704,14 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
                 | [] -> same_value now seen
                 | _ -> ( match Proj.apply p now with Some x -> same_value x seen | None -> false))
             | _ -> false)
-        | Force (Some seen, p) -> (
+        | Forced (seen, p) -> (
             match edge.target.node with
             | N_thunk tt ->
                 let v = force_slot ~repairing:edge edge.target tt in
                 (match p with [] -> same_value v seen | _ -> ( match Proj.apply p v with Some x -> same_value x seen | None -> false))
                 && not (thunk_dirty edge.target)
             | _ -> false)
-        | Force (None, _) -> false
+        | Forcing _ -> false
       in
       holds
       && begin
@@ -736,7 +731,11 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
     Array.iter remove_edge trace;
     !e.meta <- !e.meta + 1;
     let m = !e.meta in
-    (match s.node with N_thunk t -> s.node <- N_thunk { t with trace = [||]; result = None } | _ -> ());
+    (match s.node with
+    | N_thunk t ->
+        t.trace <- [||];
+        t.result <- None
+    | _ -> ());
     if !e.history_on then !e.versions <- SM.add s.name m !e.versions;
     log_node s m;
     ev (History.Add_node { space = Some s.name; meta_time = m });
@@ -773,14 +772,19 @@ and evaluate (s : slot) (demand : edge) : value =
   (match !e.stack with
   | f :: rest ->
       let trace = trace_pop f.fstart in
-      (match s.node with N_thunk t -> s.node <- N_thunk { t with result = Some v; result_meta = m; trace } | _ -> ());
+      (match s.node with
+      | N_thunk t ->
+          t.result <- Some v;
+          t.result_meta <- m;
+          t.trace <- trace
+      | _ -> ());
       !e.stack <- rest;
       !e.space <- f.saved_space;
       log_node s f.version;
       ev (History.Force_end demand.id);
       if demand.live then begin
         (match demand.action with
-        | Force (_, p) -> demand.action <- Force (Some (match Proj.apply p v with Some y -> y | None -> v), p)
+        | Forcing p | Forced (_, p) -> demand.action <- Forced ((match Proj.apply p v with Some y -> y | None -> v), p)
         | _ -> ());
         if demand.hist != no_hist then demand.hist.meta_times <- (f.meta_begin, m);
         demand.signaled <- false
