@@ -548,8 +548,8 @@ let () =
 
 let lt_space = Symbol.text "inputTree"
 let lt_in_tree (k, head) = within_space lt_space (fun () -> List_tree.from_list k head)
-let lt_out_a t = within_space (Symbol.text "outputList") (fun () -> List_tree.to_list (force t))
-let lt_out_b root = within_space (Symbol.text "outputList") (fun () -> List_tree.to_list (get root))
+let lt_out_a t = within_space (Symbol.text "outputTree") (fun () -> List_tree.out_tree (force t))
+let lt_out_b root = within_space (Symbol.text "outputTree") (fun () -> List_tree.out_tree (get root))
 let show_int = string_of_int
 
 (* one run: n elements chunked at k, [edits] (position, Some value to replace or None to remove), in mode A (edits on
@@ -559,9 +559,11 @@ let lt_run ~tree_edits n k seed edits =
   reset ();
   let raw = Array.map (fun (i, x) -> (Symbol.nat i, x)) (Random.generate_random_input seed n) in
   let head = within_space (Symbol.text "inputList") (fun () -> cell (Symbol.text "inputHead") (List.of_array raw)) in
+  ignore (List_tree.make_nil ());
   let in_tree = thunk (Symbol.text "InTree") lt_in_tree (k, head) in
-  let root = if tree_edits then Some (cell (Symbol.text "treeRoot") (force in_tree)) else None in
-  let out = match root with Some r -> thunk (Symbol.text "OutList") lt_out_b r | None -> thunk (Symbol.text "OutList") lt_out_a in_tree in
+  let root = timed "inputTree" (fun () -> if tree_edits then Some (cell (Symbol.text "treeRoot") (force in_tree)) else (ignore (force in_tree); None)) in
+  let out = match root with Some r -> thunk (Symbol.text "OutTree") lt_out_b r | None -> thunk (Symbol.text "OutTree") lt_out_a in_tree in
+  timed "outputTree" (fun () -> ignore (force out));
   let pos_tbl = Hashtbl.create n in
   Array.iteri (fun i (s, _) -> Hashtbl.replace pos_tbl s i) raw;
   let pos s = Hashtbl.find pos_tbl s in
@@ -571,7 +573,7 @@ let lt_run ~tree_edits n k seed edits =
   let check_now what =
     let items = Stdlib.List.filter_map (fun i -> if alive.(i) then Some (fst raw.(i), value.(i)) else None) (Stdlib.List.init n Fun.id) in
     let items = Array.of_list items in
-    let got = List_tree.peek_vals (force out) in
+    let got = List_tree.peek_out_vals (force out) in
     check (what ^ ": output") (got = Array.map snd items);
     let t = match root with Some r -> peek r | None -> peek_thunk in_tree in
     let txt = match t with Some (Some t) -> List_tree.peek_text ~show:show_int t | Some None -> "-" | None -> "?" in
@@ -583,11 +585,14 @@ let lt_run ~tree_edits n k seed edits =
     (fun j (p, edit) ->
       if alive.(p) then begin
         let s = fst raw.(p) in
+        time_begin "edit";
         (match (edit, root) with
         | None, Some r -> List_tree.remove ~pos ~space:lt_space r s
         | Some x, Some r -> List_tree.replace ~pos r s x
         | None, None -> put (list_cell prev.(p)) (get (list_cell p))
         | Some x, None -> put (list_cell prev.(p)) (Some { List.element = x; symbol = s; next = list_cell p }));
+        time_end "edit";
+        timed "repair" (fun () -> ignore (force out));
         (match edit with
         | None ->
             alive.(p) <- false;

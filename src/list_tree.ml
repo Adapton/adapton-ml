@@ -73,40 +73,56 @@ let from_list k (head : 'x List.t cell) : 'x tree option =
       let leaf = cell (leaf_name c.symbol) (Level_tree.Element (c.symbol, chunk)) in
       Some (fst (from_list_rec (k, rest, leaf, None, nil)))
 
-(* ---- tree to list *)
+(* ---- tree to stream to tree: the output *)
 
-(* The elements of [t], in order, followed by [rest]: a leaf's elements each get the cell after them, [symbol-out];
-   a node's right side is made first ([symbol-toListR]), then its left side before it ([symbol-toListL]). *)
-let rec to_list_rec (((t : 'x tree), (rest : 'x List.t)) : 'x tree * 'x List.t) : 'x List.t =
-  match get t with
-  | Level_tree.Empty -> rest
-  | Level_tree.Element (_, chunk) ->
-      let acc = ref rest in
-      for i = Array.length chunk - 1 downto 0 do
-        let s, x = chunk.(i) in
-        let next = cell (Symbol.tag s "out") !acc in
-        acc := Some { List.element = x; symbol = s; next }
-      done;
-      !acc
-  | Level_tree.Binary { symbol; left; right; _ } ->
-      let r = memo (Symbol.tag symbol "toListR") to_list_rec (right, rest) in
-      memo (Symbol.tag symbol "toListL") to_list_rec (left, r)
+(* The output is the merge sort's with an append where it merges: Level_tree.reduce_up over the input tree, each leaf
+   one cell of a chunk stream (Level_tree.chunk_cell), each node its left stream lazily appended to its right one, then
+   Level_tree.chunk_stream_tree over the stream. So the precursor exercises the merge sort's whole shape, its merges
+   aside. *)
 
-(** The list of a chunked level tree (Fumola: [toList]). *)
-let to_list (t : 'x tree option) : 'x List.t = match t with None -> None | Some t -> to_list_rec (t, None)
+(* the end of every stream: the thunk [(nilChunks)], which the program makes once, outside any space ([make_nil]) *)
+let nil_name = Symbol.text "(nilChunks)"
 
-(** The elements of a list, in order, read with [peek] (Fumola: [List.peekVals]): for checking an output, outside the
-    semantics, so reading it records no edge and demands nothing. *)
-let peek_vals (l : 'x List.t) : 'x array =
+(** Make the stream's end, [(nilChunks)] (Fumola: [`(nilChunks) := thunk { null }]), once, before the output. *)
+let make_nil () : 'x Level_tree.chunk_list thunk = thunk nil_name Level_tree.nil_chunks ()
+
+(* a leaf: its chunk as one stream cell, the elements as (element, symbol), as the merge sort's output chunks are *)
+let stream_leaf (head : Symbol.t) (chunk : 'x chunk) : 'x Level_tree.chunk_list =
+  Some { Level_tree.chunk = Array.map (fun (s, x) -> (x, s)) chunk; name = head; next = thunk_at nil_name }
+
+(* [xs] then [ys], lazily: each cell of [xs] again, its rest a thunk named by its chunk's name (in the node's space) *)
+let rec append ((xs : 'x Level_tree.chunk_list), (ys : 'x Level_tree.chunk_list)) : 'x Level_tree.chunk_list =
+  match xs with
+  | None -> ys
+  | Some c -> Some { c with next = thunk c.name append_rest (c, ys) }
+
+and append_rest (((c : 'x Level_tree.chunk_cell), ys) : 'x Level_tree.chunk_cell * 'x Level_tree.chunk_list) =
+  append (force c.next, ys)
+
+(* a node: within the space [append(symbol)], as lazyMergeSort's merges run within [merge-symbol] *)
+let stream_binary (symbol : Symbol.t) xs ys = within_space (Symbol.call (Symbol.text "append") symbol) (fun () -> append (xs, ys))
+
+(** The tree's elements as a chunk stream (Fumola: [ListTree.stream]): [reduceUp] with [stream_leaf] and an append. *)
+let stream (t : 'x tree option) : 'x Level_tree.chunk_list =
+  match t with None -> None | Some t -> Level_tree.reduce_up (get t) None stream_leaf stream_binary
+
+(** The output: the level tree over the stream (Fumola: [ListTree.outTree]), as the merge sort makes its output. *)
+let out_tree (t : 'x tree option) : 'x Level_tree.out_chunk Level_tree.tree option = Level_tree.chunk_stream_tree (stream t)
+
+(** The elements of an output tree, in order, read with [peek] (Fumola: [ListTree.peekVals]): a correctness check,
+    outside the semantics, recording no edge. *)
+let peek_out_vals (t : 'x Level_tree.out_chunk Level_tree.tree option) : 'x array =
   let acc = ref [] in
-  let rec go = function
-    | None -> ()
-    | Some (c : 'x List.list_cell) ->
-        acc := c.element :: !acc;
-        go (Option.join (peek c.next))
+  let rec walk (t : 'x Level_tree.out_chunk Level_tree.tree) =
+    match peek t with
+    | Some (Level_tree.Element (_, chunk)) -> acc := chunk :: !acc
+    | Some (Level_tree.Binary { left; right; _ }) ->
+        walk left;
+        walk right
+    | _ -> ()
   in
-  go l;
-  Array.of_list (Stdlib.List.rev !acc)
+  Option.iter walk t;
+  Array.concat (Stdlib.List.rev_map (Array.map fst) !acc)
 
 (* ---- the tree's edits *)
 

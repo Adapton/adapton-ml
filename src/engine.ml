@@ -327,6 +327,44 @@ let history () : History.t =
 
 let ev event = if !e.history_on then !e.h_events <- (!e.meta, event) :: !e.h_events
 let version name = match SM.find_opt name !e.versions with Some v -> v | None -> 0
+
+(* ---- timed spans: where the clock starts and stops, part of the standard's histories *)
+
+(** The clock the timed spans read, in seconds (the driver sets it: [Unix.gettimeofday], say). *)
+let clock : (unit -> float) ref = ref Sys.time
+
+let span_open : (string * float) list ref = ref []
+let span_done : (string * float) list ref = ref []
+
+(** A timed span begins (Fumola: [A.timeBegin]). In history mode, a [timeBegin] event at this place in the history,
+    taking no meta-time, so that the standard holds where each span begins; in performance mode only the clock is
+    read: the history is the abstract one this run could have logged. *)
+let time_begin (label : string) =
+  ev (History.Time_begin label);
+  span_open := (label, !clock ()) :: !span_open
+
+(** The span named [label], the innermost open one, ends (Fumola: [A.timeEnd]). *)
+let time_end (label : string) =
+  let t = !clock () in
+  ev (History.Time_end label);
+  match !span_open with
+  | (l, t0) :: rest when l = label ->
+      span_open := rest;
+      span_done := (label, t -. t0) :: !span_done
+  | _ -> failwith ("time_end " ^ label ^ ": not the innermost open span")
+
+(** [timed label f]: [f ()] as a timed span. *)
+let timed label f =
+  time_begin label;
+  let r = f () in
+  time_end label;
+  r
+
+(** The spans ended since the last call, in order, each with its seconds; then forgotten. *)
+let take_spans () =
+  let d = Stdlib.List.rev !span_done in
+  span_done := [];
+  d
 let node_id name : History.node_id = { space = Some name; meta_time = version name }
 let show_body b = History.show b.arg
 let body_of (s : slot) = match s.node with N_thunk t -> show_body t.body | _ -> ""
@@ -614,6 +652,9 @@ let thunk_name t = t.thunk_name
 
 (** The cell named [name] alone, in no space (Fumola: [A.pointer(symbol)]), as counters are named. *)
 let cell_at (name : Symbol.t) : 'a cell = { cell_name = name }
+
+(** The thunk named [name] alone, in no space (Fumola: [A.pointer(symbol)]), as a stream's end [(nilChunks)] is named. *)
+let thunk_at (name : Symbol.t) : 'a thunk = { thunk_name = name }
 
 (* ---- the API *)
 
