@@ -129,8 +129,7 @@ let fresh () =
 
 let e = ref (fresh ())
 
-(* ---- the graph: one mutable hash table from names to slots, and (performance mode) the top level's newest edge to
-   each target. [scratch] copies them. *)
+(* ---- the graph: one mutable hash table from names to slots. [scratch] copies it. *)
 
 module ST = Hashtbl.Make (struct
   type t = Symbol.t
@@ -141,12 +140,11 @@ end)
 
 type graph = {
   slots : slot ST.t;
-  top_edges : edge ST.t;  (** (performance mode) the top level's newest edge to each target *)
   mutable nodes : int;  (** slots holding a node *)
   mutable edges : int;  (** live edges *)
 }
 
-let fresh_graph () = { slots = ST.create 4096; top_edges = ST.create 256; nodes = 0; edges = 0 }
+let fresh_graph () = { slots = ST.create 4096; nodes = 0; edges = 0 }
 let g = ref (fresh_graph ())
 (* (by [find] and its exception, not [find_opt], whose [Some] would be allocated at every get, put and force) *)
 let slot_find id = match ST.find !g.slots id with s -> Some s | exception Not_found -> None
@@ -327,7 +325,30 @@ let remove_edge (x : edge) =
 (* (performance mode) every edge's meta-times, which only history mode logs: no pair allocated per edge *)
 let no_times = (0, 0)
 
-(* a new edge from the running thunk (or the top level) to [target], recorded in the history as made *)
+(* (performance mode) The top level reads as Incremental's observers do: a get or force there records no edge. Its
+   edges could only be signaled, never repaired (no thunk holds them), and performance mode keeps no history to show
+   them in: before, it kept the top level's newest edge to each target, each get there allocating one and removing the
+   one before. A force there runs on [detached], an edge in no trace and no slot's readers (not live: nothing updates
+   it). History mode keeps every top-level edge, as Fumola's does. *)
+let observing () = !e.stack = [] && not !e.history_on
+
+let nowhere = { name = Symbol.text "(top level)"; node = None; readers = [||]; nreaders = 0; dead = 0 }
+
+let detached =
+  {
+    id = 0;
+    source = None;
+    source_meta = 0;
+    target = nowhere;
+    target_meta = 0;
+    action = Force (None, []);
+    meta_times = (0, 0);
+    signaled = false;
+    live = false;
+  }
+
+(* a new edge from the running thunk (or, in history mode, the top level) to [target], recorded in the history as
+   made *)
 let new_edge ?meta_begin (target : slot) target_meta action =
   let en = !e in
   let id = en.next_edge in
@@ -346,13 +367,7 @@ let new_edge ?meta_begin (target : slot) target_meta action =
       live = true;
     }
   in
-  (match en.stack with
-  | _ :: _ -> trace_push x
-  | [] when en.history_on -> () (* history mode keeps every top-level edge, as Fumola's does *)
-  | [] ->
-      (* (performance mode) the top level's newest edge to each target replaces the earlier ones *)
-      (match ST.find !g.top_edges target.name with old -> remove_edge old | exception Not_found -> ());
-      ST.replace !g.top_edges target.name x);
+  (match en.stack with _ :: _ -> trace_push x | [] -> () (* (history mode: every top-level edge kept) *));
   !g.edges <- !g.edges + 1;
   readers_add target x;
   log_edge x;
@@ -535,8 +550,10 @@ let get_at (c : 'a cell) (p : Proj.t) : 'b =
         | Some x -> x
         | None -> fail "get of `%s`: no part %s" (Symbol.to_string c.cell_name) (Proj.to_string ~show:History.show p))
   in
-  let x = new_edge s !e.meta (Get (part, p)) in
-  ev (History.Add_edge x.id);
+  if not (observing ()) then begin
+    let x = new_edge s !e.meta (Get (part, p)) in
+    ev (History.Add_edge x.id)
+  end;
   st.gets <- st.gets + 1;
   Obj.obj part
 
@@ -578,6 +595,7 @@ let rec force_slot ?repairing ?(proj = Proj.none) (s : slot) (t : thunk_node) : 
       let demand =
         match repairing with
         | Some x -> x
+        | None when observing () -> detached
         | None ->
             let seen = match proj with [] -> r | _ -> ( match Proj.apply proj r with Some x -> x | None -> r) in
             new_edge s m (Force (Some seen, proj))
@@ -598,6 +616,7 @@ let rec force_slot ?repairing ?(proj = Proj.none) (s : slot) (t : thunk_node) : 
       let demand =
         match repairing with
         | Some x -> x
+        | None when observing () -> detached
         | None ->
             let x = new_edge s m (Force (None, proj)) in
             ev (History.Add_edge x.id);
@@ -789,11 +808,9 @@ let copy_graph (gr : graph) (stack : frame list) =
       | Some (N_thunk t) -> s'.node <- Some (N_thunk { t with trace = Array.map edge t.trace })
       | _ -> ())
     gr.slots;
-  let top_edges = ST.create (ST.length gr.top_edges) in
-  ST.iter (fun k x -> ST.replace top_edges k (edge x)) gr.top_edges;
   let stack = Stdlib.List.map (fun f -> { f with node = slot f.node }) stack in
   let buf = Array.map edge (Array.sub !trace_buf 0 !trace_len) in
-  ({ slots; top_edges; nodes = gr.nodes; edges = gr.edges }, stack, buf)
+  ({ slots; nodes = gr.nodes; edges = gr.edges }, stack, buf)
 
 (** [scratch f]: run [f], then put the graph back as it was (Fumola: [A.scratch]). [f] runs on a copy of the graph
     (made in time linear in the graph), which is then dropped; the history's lists are persistent. *)
