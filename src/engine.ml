@@ -53,9 +53,9 @@ type edge = {
   source_meta : int;  (** (history) the meta-time of that thunk's version (0 for the top level) *)
   target : Symbol.t;
   target_meta : int;  (** (history) the meta-time of the access; for an allocation, of the version it made *)
-  action : action;
-  meta_times : int * int;  (** (history) when it began and ended: equal, but for a completed force *)
-  signaled : bool;  (** marked by a change upstream; cleared when a repair finds the value seen still holds *)
+  mutable action : action;
+  mutable meta_times : int * int;  (** (history) when it began and ended: equal, but for a completed force *)
+  mutable signaled : bool;  (** marked by a change upstream; cleared when a repair finds the value seen still holds *)
 }
 
 type thunk_node = {
@@ -72,7 +72,7 @@ type frame = {
   node : Symbol.t;
   version : int;  (** (history) the meta-time of the version being evaluated *)
   meta_begin : int;  (** (history) the meta-time the evaluation began at *)
-  ftrace : int list;  (** newest first *)
+  mutable ftrace : int list;  (** newest first *)
   saved_space : Symbol.t option;
 }
 
@@ -81,16 +81,18 @@ type mode = Performance | History
 
 let mode = ref (if Sys.getenv_opt "ADAPTON_HISTORY" = Some "1" then History else Performance)
 
+(* (mutable, so that a meta-time tick or a new edge allocates nothing: Incremental's state is a record of mutable fields
+   too; [scratch] copies it) *)
 type engine = {
-  next_edge : int;
-  stack : frame list;
-  space : Symbol.t option;
-  meta : int;  (** the meta-time *)
+  mutable next_edge : int;
+  mutable stack : frame list;
+  mutable space : Symbol.t option;
+  mutable meta : int;  (** the meta-time *)
   history_on : bool;  (** fixed at [reset] *)
-  versions : int SM.t;  (** (history) each name's newest version, by its meta-time *)
-  h_events : (int * History.event) list;  (** (history) newest first *)
-  h_nodes : (int * History.node_id * History.node) list;
-  h_edges : (int * int * History.edge) list;
+  mutable versions : int SM.t;  (** (history) each name's newest version, by its meta-time *)
+  mutable h_events : (int * History.event) list;  (** (history) newest first *)
+  mutable h_nodes : (int * History.node_id * History.node) list;
+  mutable h_edges : (int * int * History.edge) list;
 }
 
 (** The first edge's id, as Fumola's. *)
@@ -125,7 +127,7 @@ module IT = Hashtbl.Make (struct
   type t = int
 
   let equal = Int.equal
-  let hash = Hashtbl.hash
+  let hash (x : int) = x land max_int (* (edge ids are consecutive: the id is its own hash, no call to caml_hash) *)
 end)
 
 type graph = {
@@ -185,7 +187,7 @@ let history () : History.t =
 
 (* ---- the history (each a no-op in performance mode) *)
 
-let ev event = if !e.history_on then e := { !e with h_events = (!e.meta, event) :: !e.h_events }
+let ev event = if !e.history_on then !e.h_events <- (!e.meta, event) :: !e.h_events
 let version name = match SM.find_opt name !e.versions with Some v -> v | None -> 0
 let node_id name : History.node_id = { space = Some name; meta_time = version name }
 let show_body b = History.show b.arg
@@ -213,7 +215,7 @@ let edge_record (x : edge) : History.edge =
 let log_edge id =
   if !e.history_on then
     match edge_find id with
-    | Some x -> e := { !e with h_edges = (!e.meta, id, edge_record x) :: !e.h_edges }
+    | Some x -> !e.h_edges <- (!e.meta, id, edge_record x) :: !e.h_edges
     | None -> ()
 
 let log_node name ver =
@@ -233,7 +235,7 @@ let log_node name ver =
       | None -> None
     in
     match node with
-    | Some n -> e := { !e with h_nodes = (!e.meta, { History.space = Some name; meta_time = ver }, n) :: !e.h_nodes }
+    | Some n -> !e.h_nodes <- (!e.meta, { History.space = Some name; meta_time = ver }, n) :: !e.h_nodes
     | None -> ()
 
 (* ---- the graph *)
@@ -257,14 +259,14 @@ let new_edge ?meta_begin target target_meta action =
     match g.stack with f :: _ -> (Some f.node, f.version) | [] -> (None, 0)
   in
   (match g.stack with
-  | f :: rest -> e := { g with stack = { f with ftrace = id :: f.ftrace } :: rest }
+  | f :: _ -> f.ftrace <- id :: f.ftrace
   | [] when g.history_on -> () (* history mode keeps every top-level edge, as Fumola's does *)
   | [] ->
       (* (performance mode) the top level's newest edge to each target replaces the earlier ones *)
       (match top_find target with Some old -> remove_edge old | None -> ());
       top_set target id);
   let meta_times = ((match meta_begin with Some m -> m | None -> !e.meta), !e.meta) in
-  e := { !e with next_edge = id + 1 };
+  g.next_edge <- id + 1;
   readers_put target (IS.add id (readers_get target));
   edge_set id { source; source_meta; target; target_meta; action; meta_times; signaled = false };
   log_edge id;
@@ -290,7 +292,7 @@ let thunk_dirty id =
 let set_signaled id b =
   match edge_find id with
   | Some x ->
-      edge_set id { x with signaled = b };
+      x.signaled <- b;
       ev (if b then History.Edge_signaled id else History.Edge_aligned id);
       log_edge id
   | None -> ()
@@ -369,7 +371,7 @@ let check_double_use id node =
    stays, as Fumola's history keeps it, in history mode), its AddNode event and allocation edge, and its readers
    signaled. A poke is the same with no allocation edge, and a PokeNode event for its version. *)
 let put_node ?(poke = false) id node =
-  e := { !e with meta = !e.meta + 1 };
+  !e.meta <- !e.meta + 1;
   let g = !e in
   let records_alloc = (not poke) && (g.history_on || g.stack <> []) in
   let existed, same =
@@ -394,7 +396,7 @@ let put_node ?(poke = false) id node =
   else begin
     node_set id node;
     let m = !e.meta in
-    if !e.history_on then e := { !e with versions = SM.add id m !e.versions };
+    if !e.history_on then !e.versions <- SM.add id m !e.versions;
     log_node id m;
     let nid : History.node_id = { space = Some id; meta_time = m } in
     if poke then ev (History.Poke_node nid)
@@ -437,7 +439,7 @@ let put (c : 'a cell) (v : 'a) =
 (** [get_at c p]: [p] of what the cell holds, as [E[get c]] for the projection [E] (Proj): the edge depends on that
     part alone, so a put that leaves it unchanged signals nothing through this edge. Read it at the part's type. *)
 let get_at (c : 'a cell) (p : Proj.t) : 'b =
-  e := { !e with meta = !e.meta + 1 };
+  !e.meta <- !e.meta + 1;
   let v =
     match node_find c.cell_name with
     | Some (N_cell v) -> v
@@ -445,9 +447,12 @@ let get_at (c : 'a cell) (p : Proj.t) : 'b =
     | None -> fail "get of `%s`, which no cell is named" (Symbol.to_string c.cell_name)
   in
   let part =
+    match p with
+    | [] -> v
+    | _ -> (
     match Proj.apply p v with
     | Some x -> x
-    | None -> fail "get of `%s`: no part %s" (Symbol.to_string c.cell_name) (Proj.to_string ~show:History.show p)
+    | None -> fail "get of `%s`: no part %s" (Symbol.to_string c.cell_name) (Proj.to_string ~show:History.show p))
   in
   ev (History.Add_edge (new_edge c.cell_name !e.meta (Get (part, p))));
   st.gets <- st.gets + 1;
@@ -479,7 +484,7 @@ let any_signaled trace = Array.exists (edge_signaled) trace
    holds no signaled edge is the answer (ForceBegin with its meta-time, then ForceEnd); one whose trace does is repaired
    first (RepairBegin); no result, the thunk is evaluated (ForceBegin as a miss). *)
 let rec force_named ?repairing ?(proj = Proj.none) id : value =
-  e := { !e with meta = !e.meta + 1 };
+  !e.meta <- !e.meta + 1;
   let t = thunk_node id in
   let m = !e.meta in
   match t.result with
@@ -563,12 +568,12 @@ and repair id (nid : History.node_id) demand trace : value =
   end
   else begin
     Array.iter remove_edge trace;
-    e := { !e with meta = !e.meta + 1 };
+    !e.meta <- !e.meta + 1;
     let m = !e.meta in
     (match node_find id with
     | Some (N_thunk t) -> node_set id (N_thunk { t with trace = [||]; result = None })
     | _ -> ());
-    if !e.history_on then e := { !e with versions = SM.add id m !e.versions };
+    if !e.history_on then !e.versions <- SM.add id m !e.versions;
     log_node id m;
     ev (History.Add_node { space = Some id; meta_time = m });
     ev (History.Repair_end (nid, Reevaluated));
@@ -586,14 +591,19 @@ and evaluate id demand : value =
   if Stdlib.List.exists (fun f -> Symbol.equal f.node id) !e.stack then fail "`%s` forces itself" (Symbol.to_string id);
   Array.iter remove_edge t.trace;
   let frame = { node = id; version = version id; meta_begin = !e.meta; ftrace = []; saved_space = !e.space } in
-  e := { !e with stack = frame :: !e.stack; space = t.space };
+  !e.stack <- frame :: !e.stack;
+  !e.space <- t.space;
   let v =
     try t.body.run ()
     with ex ->
-      (match !e.stack with f :: rest -> e := { !e with stack = rest; space = f.saved_space } | [] -> ());
+      (match !e.stack with
+      | f :: rest ->
+          !e.stack <- rest;
+          !e.space <- f.saved_space
+      | [] -> ());
       raise ex
   in
-  e := { !e with meta = !e.meta + 1 };
+  !e.meta <- !e.meta + 1;
   let m = !e.meta in
   (match !e.stack with
   | f :: rest ->
@@ -601,21 +611,17 @@ and evaluate id demand : value =
       (match node_find id with
       | Some (N_thunk t) -> node_set id (N_thunk { t with result = Some v; result_meta = m; trace })
       | _ -> ());
-      e := { !e with stack = rest; space = f.saved_space };
+      !e.stack <- rest;
+      !e.space <- f.saved_space;
       log_node id f.version;
       ev (History.Force_end demand);
       (match edge_find demand with
       | Some x ->
-          edge_set demand
-            {
-              x with
-              action =
-                (match x.action with
-                | Force (_, p) -> Force (Some (match Proj.apply p v with Some y -> y | None -> v), p)
-                | a -> a);
-              meta_times = (f.meta_begin, m);
-              signaled = false;
-            }
+          (match x.action with
+          | Force (_, p) -> x.action <- Force (Some (match Proj.apply p v with Some y -> y | None -> v), p)
+          | _ -> ());
+          x.meta_times <- (f.meta_begin, m);
+          x.signaled <- false
       | None -> ());
       if any_signaled trace then set_signaled demand true;
       ev (History.Update_edge demand);
@@ -646,13 +652,13 @@ let memo name f arg = force (thunk name f arg)
     name put inside is taken within it, [s(name)]. *)
 let within_space (space : Symbol.t) (f : unit -> 'r) : 'r =
   let saved = !e.space in
-  e := { !e with space = Some (match saved with None -> space | Some outer -> Symbol.call outer space) };
+  !e.space <- Some (match saved with None -> space | Some outer -> Symbol.call outer space);
   match f () with
   | r ->
-      e := { !e with space = saved };
+      !e.space <- saved;
       r
   | exception ex ->
-      e := { !e with space = saved };
+      !e.space <- saved;
       raise ex
 
 (** The current space (Fumola: [A.here()]). *)
@@ -676,10 +682,12 @@ let poke (c : 'a cell) (v : 'a) = put_node ~poke:true c.cell_name (N_cell (Obj.r
 (** [scratch f]: run [f], then put the graph back as it was (Fumola: [A.scratch]). The history's lists are persistent,
     and the graph's hash tables are copied first, in time linear in the graph. *)
 let scratch (f : unit -> 'r) : 'r =
-  let saved = !e in
+  let saved = { !e with stack = Stdlib.List.map (fun f -> { f with node = f.node }) !e.stack } in
   let gr = !g in
   let saved_graph =
-    { nodes = ST.copy gr.nodes; edges = IT.copy gr.edges; readers = ST.copy gr.readers; top_edges = ST.copy gr.top_edges }
+    let edges = IT.create (IT.length gr.edges) in
+    IT.iter (fun id x -> IT.replace edges id { x with signaled = x.signaled }) gr.edges;
+    { nodes = ST.copy gr.nodes; edges; readers = ST.copy gr.readers; top_edges = ST.copy gr.top_edges }
   in
   let restore () =
     e := saved;
