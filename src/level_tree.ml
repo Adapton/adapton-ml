@@ -39,7 +39,10 @@ let set_sticky_level l = ignore (cell sticky_name (l * Symbol.level_unit))
 (** No sticky level (Fumola has none to call): the cell put at a level no symbol reaches. *)
 let clear_sticky_level () = ignore (cell sticky_name max_int)
 
-let is_sticky s = match peek (cell_at sticky_name : int cell) with Some h -> Symbol.level s >= h | None -> false
+(* the sticky level now, in [Symbol.level]'s units; none set, a level no symbol reaches *)
+let sticky_bound () = match peek (cell_at sticky_name : int cell) with Some h -> h | None -> max_int
+
+let is_sticky s = Symbol.level s >= sticky_bound ()
 
 (** The symbol an element with sticky symbol [s] gets: the first of [s(1)], [s(2)], .. below the sticky level. *)
 let sticky_symbol s =
@@ -53,8 +56,9 @@ let sticky_symbol s =
 
 (** Each element with a sticky symbol preceded by its placeholder (Fumola: [stickyInput]). *)
 let sticky_input (a : (Symbol.t * 'x) array) =
+  let sticky = sticky_bound () in
   Array.of_list
-    (Array.fold_right (fun (s, x) acc -> if is_sticky s then (s, x) :: (sticky_symbol s, x) :: acc else (s, x) :: acc) a [])
+    (Array.fold_right (fun ((s, x) as e) acc -> if Symbol.level s >= sticky then e :: (sticky_symbol s, x) :: acc else e :: acc) a [])
 
 let leaf_of symbol element = cell (Symbol.tag symbol "element") (if is_sticky symbol then Empty else Element (symbol, element))
 
@@ -136,17 +140,20 @@ let chunk_boundary s k = Symbol.level s >= k * Symbol.level_unit
 (** The input cut into chunks at whole level [k] (Fumola: [chunkInput]); a placeholder's chunk is empty. *)
 let chunk_input (a : (Symbol.t * 'x) array) k : (Symbol.t * 'x in_chunk) array =
   let n = Array.length a in
+  (* (a boundary or a sticky symbol ends a chunk: a level at or above the lower of the two) *)
+  let sticky = sticky_bound () in
+  let cut = min sticky (k * Symbol.level_unit) in
   let out = ref [] and i = ref 0 in
   while !i < n do
     let s = fst a.(!i) in
-    if is_sticky s then begin
+    if Symbol.level s >= sticky then begin
       out := (s, [||]) :: !out;
       incr i
     end
     else begin
       let start = !i in
       incr i;
-      while !i < n && (not (chunk_boundary (fst a.(!i)) k)) && not (is_sticky (fst a.(!i))) do
+      while !i < n && Symbol.level (fst a.(!i)) < cut do
         incr i
       done;
       out := (s, Array.sub a start (!i - start)) :: !out
