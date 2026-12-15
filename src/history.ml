@@ -30,7 +30,9 @@ type event =
   | Time_begin of string
       (** a timed span begins here (Engine.time_begin): where the clock starts, placed in the history so that every
           implementation times the same span; it takes no meta-time *)
-  | Time_end of string  (** the timed span ends here *)
+  | Time_end of string * int array
+      (** the timed span ends here, with what the engine counted within it: puts, gets, forces, misses,
+          re-evaluations and reuses, in that order (the standard's third part) *)
 
 type node =
   | Non_thunk of string  (** a cell's value, as text *)
@@ -125,7 +127,9 @@ let event_json (m, ev) =
         ^ (match o with Aligned -> "\"aligned\"" | Reevaluated -> "\"reevaluated\"")
     | Edge_aligned x -> ", \"type\": \"edgeAligned\", \"edgeId\": " ^ edge_id_json x
     | Time_begin l -> ", \"type\": \"timeBegin\", \"span\": " ^ js l
-    | Time_end l -> ", \"type\": \"timeEnd\", \"span\": " ^ js l
+    | Time_end (l, c) ->
+        ", \"type\": \"timeEnd\", \"span\": " ^ js l ^ ", \"counts\": ["
+        ^ String.concat "," (Array.to_list (Array.map string_of_int c)) ^ "]"
   in
   Printf.sprintf "{ \"metaTime\":%d%s}" m body
 

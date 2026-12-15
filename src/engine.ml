@@ -341,22 +341,28 @@ let version name = match SM.find_opt name !e.versions with Some v -> v | None ->
 (** The clock the timed spans read, in seconds (the driver sets it: [Unix.gettimeofday], say). *)
 let clock : (unit -> float) ref = ref Sys.time
 
-let span_open : (string * float) list ref = ref []
+(* the open spans, innermost first: each label, its start time and the counts at its start *)
+let span_open : (string * float * int array) list ref = ref []
 let span_done : (string * float) list ref = ref []
+
+(* the counts so far, in the order a span's end logs them: puts, gets, forces, misses, re-evaluations, reuses *)
+let count_vector () = [| st.puts; st.gets; st.forces; st.misses; st.reevaluations; st.reuses |]
 
 (** A timed span begins (Fumola: [A.timeBegin]). In history mode, a [timeBegin] event at this place in the history,
     taking no meta-time, so that the standard holds where each span begins; in performance mode only the clock is
     read: the history is the abstract one this run could have logged. *)
 let time_begin (label : string) =
   ev (History.Time_begin label);
-  span_open := (label, !clock ()) :: !span_open
+  span_open := (label, !clock (), count_vector ()) :: !span_open
 
-(** The span named [label], the innermost open one, ends (Fumola: [A.timeEnd]). *)
+(** The span named [label], the innermost open one, ends (Fumola: [A.timeEnd]). Its [timeEnd] event carries what
+    the engine counted within the span (zeros in Timing mode, which counts nothing). *)
 let time_end (label : string) =
   let t = !clock () in
-  ev (History.Time_end label);
   match !span_open with
-  | (l, t0) :: rest when l = label ->
+  | (l, t0, c0) :: rest when l = label ->
+      let c = count_vector () in
+      ev (History.Time_end (label, Array.mapi (fun i x -> x - c0.(i)) c));
       span_open := rest;
       span_done := (label, t -. t0) :: !span_done
   | _ -> failwith ("time_end " ^ label ^ ": not the innermost open span")
