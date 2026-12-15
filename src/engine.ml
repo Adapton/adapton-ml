@@ -244,7 +244,7 @@ let node_set (s : slot) n =
 
 let readers_add (s : slot) (x : edge) =
   if s.nreaders = Array.length s.readers then begin
-    let a = Array.make (max 4 (2 * s.nreaders)) x in
+    let a = Array.make (max 2 (2 * s.nreaders)) x in
     Array.blit s.readers 0 a 0 s.nreaders;
     s.readers <- a
   end;
