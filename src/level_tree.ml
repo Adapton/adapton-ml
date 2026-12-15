@@ -156,9 +156,9 @@ let chunk_input (a : (Symbol.t * 'x) array) k : (Symbol.t * 'x in_chunk) array =
 
 let nil_chunks () = None
 
-(* a stable sort by [le], as Fumola's sortByLe: equal elements keep their order *)
-let sort_by_le le (a : ('x * Symbol.t) array) =
-  Array.stable_sort (fun (x, _) (y, _) -> if le x y then if le y x then 0 else -1 else 1) a
+(* a stable sort by [le], as Fumola's sortByLe: equal elements keep their order. (Array.stable_sort asks only whether
+   a comparison is above 0, so [le] is called once a comparison: no second call to tell equal from less.) *)
+let sort_by_le le (a : ('x * Symbol.t) array) = Array.stable_sort (fun (x, _) (y, _) -> if le x y then -1 else 1) a
 
 let leaf_sort (name, (elems : 'x in_chunk), nil, le) =
   Counters.add "chunkElements" (Array.length elems);
