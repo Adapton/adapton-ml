@@ -102,10 +102,17 @@ type frame = {
   mutable opos : int;  (** the next of [old] to try *)
 }
 
-(** The engine's mode. [Performance] is the default; [History] when the environment says ADAPTON_HISTORY=1. *)
-type mode = Performance | History
+(** The engine's mode. [Performance] is the default; [History] when the environment says ADAPTON_HISTORY=1.
+    - [Timing]: for timing alone: no history, and no counts either (the statistics stay at zero), so a time measured
+      in it includes no counting.
+    - [Performance]: no history; the statistics counted (puts, gets, forces, misses, re-evaluations, reuses).
+    - [History]: the statistics and the whole history, for the standard. *)
+type mode = Timing | Performance | History
 
 let mode = ref (if Sys.getenv_opt "ADAPTON_HISTORY" = Some "1" then History else Performance)
+
+(* whether the statistics are counted: in every mode but Timing (a plain global, read at each count) *)
+let counting = ref true
 
 (* (mutable, so that a meta-time tick or a new edge allocates nothing: Incremental's state is a record of mutable fields
    too; [scratch] copies it) *)
@@ -314,6 +321,7 @@ let reset () =
 (** Choose the mode, and start the engine afresh in it ([reset]). *)
 let set_mode m =
   mode := m;
+  counting := m <> Timing;
   reset ()
 
 (** Whether the engine keeps a history. *)
@@ -663,13 +671,13 @@ let thunk_at (name : Symbol.t) : 'a thunk = { thunk_name = name }
 let cell (name : Symbol.t) (v : 'a) : 'a cell =
   let id = resolve name in
   put_node id (N_cell (Obj.repr v));
-  st.puts <- st.puts + 1;
+  if !counting then st.puts <- st.puts + 1;
   { cell_name = id }
 
 (** [put c v]: a new value in a cell through its handle (Fumola: [c := v] with [c] a pointer). *)
 let put (c : 'a cell) (v : 'a) =
   put_node c.cell_name (N_cell (Obj.repr v));
-  st.puts <- st.puts + 1
+  if !counting then st.puts <- st.puts + 1
 
 (** [get_at c p]: [p] of what the cell holds, as [E[get c]] for the projection [E] (Proj): the edge depends on that
     part alone, so a put that leaves it unchanged signals nothing through this edge. Read it at the part's type. *)
@@ -693,7 +701,7 @@ let get_at (c : 'a cell) (p : Proj.t) : 'b =
     let x = new_edge s !e.meta (Get (part, p)) in
     ev (History.Add_edge x.id)
   end;
-  st.gets <- st.gets + 1;
+  if !counting then st.gets <- st.gets + 1;
   Obj.obj part
 
 (** [get c]: read a cell (Fumola: [@c]), recording the read as an edge of the current thunk (or of the top level). *)
@@ -706,7 +714,7 @@ let thunk (name : Symbol.t) (f : 'a -> 'b) (arg : 'a) : 'b thunk =
   let id = resolve name in
   let body = { f = Obj.repr f; arg = Obj.repr arg } in
   put_node id (N_thunk { body; space = !e.space; result = None; result_meta = 0; trace = [||] });
-  st.puts <- st.puts + 1;
+  if !counting then st.puts <- st.puts + 1;
   { thunk_name = id }
 
 let thunk_slot id =
@@ -743,7 +751,7 @@ let rec force_slot ?repairing ?(proj = Proj.none) (s : slot) (t : thunk_node) : 
       if not (any_signaled t.trace) then begin
         ev (History.Force_end demand.id);
         if log_on then Printf.eprintf "force %s: cached, clean\n" (Symbol.to_string s.name);
-        st.reuses <- st.reuses + 1;
+        if !counting then st.reuses <- st.reuses + 1;
         r
       end
       else begin
@@ -763,7 +771,7 @@ let rec force_slot ?repairing ?(proj = Proj.none) (s : slot) (t : thunk_node) : 
       in
       ev (History.Force_begin (demand.id, None));
       if log_on then Printf.eprintf "force %s: fresh\n" (Symbol.to_string s.name);
-      st.misses <- st.misses + 1;
+      if !counting then st.misses <- st.misses + 1;
       evaluate s demand
 
 (* Algorithm 1's repair, as Fumola's repair_step and repair_resume: each signaled edge checked in order (a get or an
@@ -811,7 +819,7 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
     ev (History.Repair_end (nid, Aligned));
     ev (History.Force_end demand.id);
     if log_on then Printf.eprintf "force %s: cached, repaired\n" (Symbol.to_string s.name);
-    st.reuses <- st.reuses + 1;
+    if !counting then st.reuses <- st.reuses + 1;
     match (thunk_of s).result with Some r -> r | None -> fail "a repaired thunk's result"
   end
   else begin
@@ -829,7 +837,7 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
     ev (History.Add_node { space = Some s.name; meta_time = m });
     ev (History.Repair_end (nid, Reevaluated));
     if log_on then Printf.eprintf "force %s: re-evaluated\n" (Symbol.to_string s.name);
-    st.reevaluations <- st.reevaluations + 1;
+    if !counting then st.reevaluations <- st.reevaluations + 1;
     evaluate s demand
   end
 
@@ -901,7 +909,7 @@ let force_named ?proj id =
 (** [force t]: a thunk's result (Fumola: [force t]), computed now, repaired, or reused, and the force recorded. *)
 let force (t : 'a thunk) : 'a =
   let v = force_named t.thunk_name in
-  st.forces <- st.forces + 1;
+  if !counting then st.forces <- st.forces + 1;
   Obj.obj v
 
 (** [force_at t p]: [p] of the thunk's result, as [E[force t]] for the projection [E] (Proj): the result is computed,
@@ -909,7 +917,7 @@ let force (t : 'a thunk) : 'a =
     unchanged stops here. Read it at the part's type. *)
 let force_at (t : 'a thunk) (p : Proj.t) : 'b =
   let v = force_named ~proj:p t.thunk_name in
-  st.forces <- st.forces + 1;
+  if !counting then st.forces <- st.forces + 1;
   match Proj.apply p v with
   | Some x -> Obj.obj x
   | None -> fail "force of `%s`: no part %s" (Symbol.to_string t.thunk_name) (Proj.to_string ~show:History.show p)
