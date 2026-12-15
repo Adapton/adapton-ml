@@ -57,8 +57,6 @@ type edge = {
   mutable live : bool;  (** in the graph; false once removed (a RemoveEdge event) *)
 }
 
-(* a name's place in the graph: what it holds now, and every live edge that reads it, in the order made (ids
-   ascending) *)
 (* (each with no wrapper block: no [Some] around a force's result, and an allocation's node is the node put) *)
 and action =
   | Get of value * Proj.t  (** a cell read, with the value seen, projected (Proj: the empty path for all of it) *)
@@ -73,6 +71,8 @@ and hist = {
   mutable meta_times : int * int;  (** when it began and ended: equal, but for a completed force *)
 }
 
+(* a name's place in the graph: what it holds now, and every live edge that reads it, in the order made (ids
+   ascending) *)
 and slot = {
   name : Symbol.t;
   mutable node : node;  (** [N_none] only before the first put (no option: no [Some] allocated at each put) *)
