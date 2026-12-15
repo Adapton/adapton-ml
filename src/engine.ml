@@ -52,7 +52,7 @@ type edge = {
   source : slot;  (** the thunk whose trace this edge is in; [nowhere] for the top level *)
   target : slot;
   mutable action : action;
-  hist : hist;  (** (history) its meta-times; in performance mode [no_hist], shared by every edge *)
+  mutable hist : hist;  (** (history) its meta-times; in performance mode [no_hist], shared by every edge *)
   mutable signaled : bool;  (** marked by a change upstream; cleared when a repair finds the value seen still holds *)
   mutable live : bool;  (** in the graph; false once removed (a RemoveEdge event) *)
 }
@@ -98,6 +98,8 @@ type frame = {
   meta_begin : int;  (** (history) the meta-time the evaluation began at *)
   fstart : int;  (** where its edges begin in [trace_buf]: they are [trace_buf.(fstart .. trace_len - 1)] *)
   saved_space : Symbol.t option;
+  old : edge array;  (** (performance mode) its previous trace, its edges pending reuse *)
+  mutable opos : int;  (** the next of [old] to try *)
 }
 
 (** The engine's mode. [Performance] is the default; [History] when the environment says ADAPTON_HISTORY=1. *)
@@ -146,6 +148,11 @@ let e = ref (fresh ())
 (* the top level, as an edge's source; and the table's empty entries *)
 let nowhere = { name = Symbol.text "(top level)"; node = N_none; readers = [||]; nreaders = 0; dead = 0 }
 let no_hist = { source_meta = 0; target_meta = 0; meta_times = (0, 0) }
+
+(* (performance mode) the mark of an edge out of the graph but pending reuse: one of the previous trace of a thunk now
+   re-evaluating. Kept in its target's readers (not live), it is taken up again, as it is, if the new evaluation reads
+   the same target at the same point; else it ends removed. *)
+let pending_hist = { source_meta = 0; target_meta = 0; meta_times = (0, 0) }
 
 module ST = struct
   let blank = nowhere
@@ -269,7 +276,7 @@ let readers_compact (s : slot) =
   let a = s.readers in
   let j = ref 0 in
   for i = 0 to s.nreaders - 1 do
-    if a.(i).live then begin
+    if a.(i).live || a.(i).hist == pending_hist then begin
       a.(!j) <- a.(i);
       incr j
     end
@@ -380,6 +387,28 @@ let remove_edge (x : edge) =
     if t.dead > 8 && 2 * t.dead > t.nreaders then readers_compact t;
     ev (History.Remove_edge x.id)
   end
+  else if x.hist == pending_hist then x.hist <- no_hist
+
+(* (performance mode) a live edge of a thunk about to re-evaluate made pending: out of the graph, but kept where it is
+   in its target's readers *)
+let pend (x : edge) =
+  if x.live then begin
+    x.live <- false;
+    x.hist <- pending_hist;
+    !g.edges <- !g.edges - 1;
+    x.target.dead <- x.target.dead + 1
+  end
+
+(* the edges still pending at the end of an evaluation, removed *)
+let unpend (old : edge array) = Array.iter (fun (x : edge) -> if x.hist == pending_hist then x.hist <- no_hist) old
+
+(* (performance mode) a pending edge of the running frame, taken up again by a new access to the same target: the
+   next one, or the one after it (one access dropped) *)
+let reusable (f : frame) (target : slot) =
+  let n = Array.length f.old and i = f.opos in
+  if i < n && f.old.(i).target == target && f.old.(i).hist == pending_hist then i
+  else if i + 1 < n && f.old.(i + 1).target == target && f.old.(i + 1).hist == pending_hist then i + 1
+  else -1
 
 (* (performance mode) The top level reads as Incremental's observers do: a get or force there records no edge. Its
    edges could only be signaled, never repaired (no thunk holds them), and performance mode keeps no history to show
@@ -401,7 +430,24 @@ let detached =
 
 (* a new edge from the running thunk (or, in history mode, the top level) to [target], recorded in the history as
    made *)
-let new_edge ?meta_begin (target : slot) target_meta action =
+let rec new_edge ?meta_begin (target : slot) target_meta action =
+  let en = !e in
+  match en.stack with
+  | f :: _ when (not en.history_on) && f.opos < Array.length f.old && reusable f target >= 0 ->
+      let i = reusable f target in
+      let x = f.old.(i) in
+      f.opos <- i + 1;
+      x.live <- true;
+      x.hist <- no_hist;
+      x.action <- action;
+      x.signaled <- false;
+      !g.edges <- !g.edges + 1;
+      target.dead <- max 0 (target.dead - 1);
+      trace_push x;
+      x
+  | _ -> fresh_edge ?meta_begin target target_meta action
+
+and fresh_edge ?meta_begin (target : slot) target_meta action =
   let en = !e in
   let id = en.next_edge in
   en.next_edge <- id + 1;
@@ -728,12 +774,13 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
     match (thunk_of s).result with Some r -> r | None -> fail "a repaired thunk's result"
   end
   else begin
-    Array.iter remove_edge trace;
+    (* (performance mode: the old trace left for the evaluation to reuse) *)
+    if !e.history_on then Array.iter remove_edge trace;
     !e.meta <- !e.meta + 1;
     let m = !e.meta in
     (match s.node with
     | N_thunk t ->
-        t.trace <- [||];
+        if !e.history_on then t.trace <- [||];
         t.result <- None
     | _ -> ());
     if !e.history_on then !e.versions <- SM.add s.name m !e.versions;
@@ -752,8 +799,17 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
 and evaluate (s : slot) (demand : edge) : value =
   let t = thunk_of s in
   if Stdlib.List.exists (fun f -> f.node == s) !e.stack then fail "`%s` forces itself" (Symbol.to_string s.name);
-  Array.iter remove_edge t.trace;
-  let frame = { node = s; version = version s.name; meta_begin = !e.meta; fstart = !trace_len; saved_space = !e.space } in
+  let old =
+    if !e.history_on then begin
+      Array.iter remove_edge t.trace;
+      [||]
+    end
+    else begin
+      Array.iter pend t.trace;
+      t.trace
+    end
+  in
+  let frame = { node = s; version = version s.name; meta_begin = !e.meta; fstart = !trace_len; saved_space = !e.space; old; opos = 0 } in
   !e.stack <- frame :: !e.stack;
   !e.space <- t.space;
   let v =
@@ -763,7 +819,8 @@ and evaluate (s : slot) (demand : edge) : value =
       | f :: rest ->
           !e.stack <- rest;
           !e.space <- f.saved_space;
-          ignore (trace_pop f.fstart)
+          ignore (trace_pop f.fstart);
+          unpend f.old
       | [] -> ());
       raise ex
   in
@@ -772,6 +829,7 @@ and evaluate (s : slot) (demand : edge) : value =
   (match !e.stack with
   | f :: rest ->
       let trace = trace_pop f.fstart in
+      unpend f.old;
       (match s.node with
       | N_thunk t ->
           t.result <- Some v;
@@ -858,7 +916,7 @@ let copy_graph (gr : graph) (stack : frame list) =
     | Some y -> y
     | None ->
         let y =
-          { x with source = slot x.source; target = slot x.target; hist = (if x.hist == no_hist then no_hist else { x.hist with source_meta = x.hist.source_meta }) }
+          { x with source = slot x.source; target = slot x.target; hist = (if x.hist == no_hist || x.hist == pending_hist then x.hist else { x.hist with source_meta = x.hist.source_meta }) }
         in
         Hashtbl.replace edges x.id y;
         y
@@ -866,12 +924,15 @@ let copy_graph (gr : graph) (stack : frame list) =
   ST.iter
     (fun (s : slot) ->
       let s' = slot s in
-      readers_iter (fun x -> readers_add s' (edge x)) s;
+      for i = 0 to s.nreaders - 1 do
+        let x = s.readers.(i) in
+        if x.live || x.hist == pending_hist then readers_add s' (edge x)
+      done;
       match s.node with
       | N_thunk t -> s'.node <- N_thunk { t with trace = Array.map edge t.trace }
       | _ -> ())
     gr.slots;
-  let stack = Stdlib.List.map (fun f -> { f with node = slot f.node }) stack in
+  let stack = Stdlib.List.map (fun f -> { f with node = slot f.node; old = Array.map edge f.old }) stack in
   let buf = Array.map edge (Array.sub !trace_buf 0 !trace_len) in
   ({ slots; nodes = gr.nodes; edges = gr.edges }, stack, buf)
 
