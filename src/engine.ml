@@ -88,7 +88,7 @@ type frame = {
   node : slot;
   version : int;  (** (history) the meta-time of the version being evaluated *)
   meta_begin : int;  (** (history) the meta-time the evaluation began at *)
-  mutable ftrace : edge list;  (** newest first *)
+  fstart : int;  (** where its edges begin in [trace_buf]: they are [trace_buf.(fstart .. trace_len - 1)] *)
   saved_space : Symbol.t option;
 }
 
@@ -148,15 +148,37 @@ type graph = {
 
 let fresh_graph () = { slots = ST.create 4096; top_edges = ST.create 256; nodes = 0; edges = 0 }
 let g = ref (fresh_graph ())
-let slot_find id = ST.find_opt !g.slots id
+(* (by [find] and its exception, not [find_opt], whose [Some] would be allocated at every get, put and force) *)
+let slot_find id = match ST.find !g.slots id with s -> Some s | exception Not_found -> None
 
 let slot_of id =
-  match ST.find_opt !g.slots id with
-  | Some s -> s
-  | None ->
+  match ST.find !g.slots id with
+  | s -> s
+  | exception Not_found ->
       let s = { name = id; node = None; readers = [||]; nreaders = 0; dead = 0 } in
       ST.add !g.slots id s;
       s
+
+(* The running thunks' edges so far, as a stack: each frame's edges from its [fstart] to the top, the innermost
+   frame's last. A thunk's trace is copied out of it when its evaluation ends (no list of edges built and reversed). *)
+let trace_buf : edge array ref = ref [||]
+let trace_len = ref 0
+
+let trace_push (x : edge) =
+  if !trace_len = Array.length !trace_buf then begin
+    let a = Array.make (max 256 (2 * !trace_len)) x in
+    Array.blit !trace_buf 0 a 0 !trace_len;
+    trace_buf := a
+  end;
+  !trace_buf.(!trace_len) <- x;
+  incr trace_len
+
+(* the edges from [start] up, as a trace, popped *)
+let trace_pop start =
+  let t = Array.sub !trace_buf start (!trace_len - start) in
+  Array.fill !trace_buf start (!trace_len - start) (Obj.magic 0);
+  trace_len := start;
+  t
 
 let node_find id = match slot_find id with Some s -> s.node | None -> None
 
@@ -222,7 +244,9 @@ let fail fmt = Printf.ksprintf failwith ("adapton_ml: " ^^ fmt)
 (** Start the engine afresh: no nodes, no edges, no history (Fumola: [A.reset()]). Statistics are kept. *)
 let reset () =
   e := fresh ();
-  g := fresh_graph ()
+  g := fresh_graph ();
+  trace_buf := [||];
+  trace_len := 0
 
 (** Choose the mode, and start the engine afresh in it ([reset]). *)
 let set_mode m =
@@ -300,6 +324,9 @@ let remove_edge (x : edge) =
     ev (History.Remove_edge x.id)
   end
 
+(* (performance mode) every edge's meta-times, which only history mode logs: no pair allocated per edge *)
+let no_times = (0, 0)
+
 (* a new edge from the running thunk (or the top level) to [target], recorded in the history as made *)
 let new_edge ?meta_begin (target : slot) target_meta action =
   let en = !e in
@@ -314,17 +341,17 @@ let new_edge ?meta_begin (target : slot) target_meta action =
       target;
       target_meta;
       action;
-      meta_times = ((match meta_begin with Some m -> m | None -> en.meta), en.meta);
+      meta_times = (if en.history_on then ((match meta_begin with Some m -> m | None -> en.meta), en.meta) else no_times);
       signaled = false;
       live = true;
     }
   in
   (match en.stack with
-  | f :: _ -> f.ftrace <- x :: f.ftrace
+  | _ :: _ -> trace_push x
   | [] when en.history_on -> () (* history mode keeps every top-level edge, as Fumola's does *)
   | [] ->
       (* (performance mode) the top level's newest edge to each target replaces the earlier ones *)
-      (match ST.find_opt !g.top_edges target.name with Some old -> remove_edge old | None -> ());
+      (match ST.find !g.top_edges target.name with old -> remove_edge old | exception Not_found -> ());
       ST.replace !g.top_edges target.name x);
   !g.edges <- !g.edges + 1;
   readers_add target x;
@@ -651,7 +678,7 @@ and evaluate (s : slot) (demand : edge) : value =
   let t = thunk_of s in
   if Stdlib.List.exists (fun f -> f.node == s) !e.stack then fail "`%s` forces itself" (Symbol.to_string s.name);
   Array.iter remove_edge t.trace;
-  let frame = { node = s; version = version s.name; meta_begin = !e.meta; ftrace = []; saved_space = !e.space } in
+  let frame = { node = s; version = version s.name; meta_begin = !e.meta; fstart = !trace_len; saved_space = !e.space } in
   !e.stack <- frame :: !e.stack;
   !e.space <- t.space;
   let v =
@@ -660,7 +687,8 @@ and evaluate (s : slot) (demand : edge) : value =
       (match !e.stack with
       | f :: rest ->
           !e.stack <- rest;
-          !e.space <- f.saved_space
+          !e.space <- f.saved_space;
+          ignore (trace_pop f.fstart)
       | [] -> ());
       raise ex
   in
@@ -668,7 +696,7 @@ and evaluate (s : slot) (demand : edge) : value =
   let m = !e.meta in
   (match !e.stack with
   | f :: rest ->
-      let trace = Array.of_list (Stdlib.List.rev f.ftrace) in
+      let trace = trace_pop f.fstart in
       (match s.node with Some (N_thunk t) -> s.node <- Some (N_thunk { t with result = Some v; result_meta = m; trace }) | _ -> ());
       !e.stack <- rest;
       !e.space <- f.saved_space;
@@ -678,7 +706,7 @@ and evaluate (s : slot) (demand : edge) : value =
         (match demand.action with
         | Force (_, p) -> demand.action <- Force (Some (match Proj.apply p v with Some y -> y | None -> v), p)
         | _ -> ());
-        demand.meta_times <- (f.meta_begin, m);
+        if !e.history_on then demand.meta_times <- (f.meta_begin, m);
         demand.signaled <- false
       end;
       if any_signaled trace then set_signaled demand true;
@@ -763,20 +791,25 @@ let copy_graph (gr : graph) (stack : frame list) =
     gr.slots;
   let top_edges = ST.create (ST.length gr.top_edges) in
   ST.iter (fun k x -> ST.replace top_edges k (edge x)) gr.top_edges;
-  let stack = Stdlib.List.map (fun f -> { f with node = slot f.node; ftrace = Stdlib.List.map edge f.ftrace }) stack in
-  ({ slots; top_edges; nodes = gr.nodes; edges = gr.edges }, stack)
+  let stack = Stdlib.List.map (fun f -> { f with node = slot f.node }) stack in
+  let buf = Array.map edge (Array.sub !trace_buf 0 !trace_len) in
+  ({ slots; top_edges; nodes = gr.nodes; edges = gr.edges }, stack, buf)
 
 (** [scratch f]: run [f], then put the graph back as it was (Fumola: [A.scratch]). [f] runs on a copy of the graph
     (made in time linear in the graph), which is then dropped; the history's lists are persistent. *)
 let scratch (f : unit -> 'r) : 'r =
   let saved = { !e with next_edge = !e.next_edge } in
   let saved_graph = !g in
-  let copy, stack = copy_graph saved_graph saved.stack in
+  let saved_buf = !trace_buf and saved_len = !trace_len in
+  let copy, stack, buf = copy_graph saved_graph saved.stack in
   g := copy;
   e := { saved with stack };
+  trace_buf := buf;
   let restore () =
     e := saved;
-    g := saved_graph
+    g := saved_graph;
+    trace_buf := saved_buf;
+    trace_len := saved_len
   in
   match f () with
   | r ->
