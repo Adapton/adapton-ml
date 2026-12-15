@@ -156,9 +156,47 @@ let chunk_input (a : (Symbol.t * 'x) array) k : (Symbol.t * 'x in_chunk) array =
 
 let nil_chunks () = None
 
-(* a stable sort by [le], as Fumola's sortByLe: equal elements keep their order. (Array.stable_sort asks only whether
-   a comparison is above 0, so [le] is called once a comparison: no second call to tell equal from less.) *)
-let sort_by_le le (a : ('x * Symbol.t) array) = Array.stable_sort (fun (x, _) (y, _) -> if le x y then -1 else 1) a
+(* A stable sort by [le], as Fumola's sortByLe: equal elements keep their order. A merge sort between [a] and a copy
+   of it, each level merging from one into the other; it calls [le] directly, once a comparison (Array.stable_sort
+   would call a comparison closure that calls [le]). *)
+let sort_by_le le (a : ('x * Symbol.t) array) =
+  let rec merge src i mid j hi dst d =
+    if i >= mid then Array.blit src j dst d (hi - j)
+    else if j >= hi then Array.blit src i dst d (mid - i)
+    else
+      let x = Array.unsafe_get src i and y = Array.unsafe_get src j in
+      if le (fst x) (fst y) then begin
+        Array.unsafe_set dst d x;
+        merge src (i + 1) mid j hi dst (d + 1)
+      end
+      else begin
+        Array.unsafe_set dst d y;
+        merge src i mid (j + 1) hi dst (d + 1)
+      end
+  in
+  (* [dst.(lo .. hi - 1)] sorted in place, by insertion *)
+  let insertion dst lo hi =
+    for p = lo + 1 to hi - 1 do
+      let e = Array.unsafe_get dst p in
+      let q = ref (p - 1) in
+      while !q >= lo && not (le (fst (Array.unsafe_get dst !q)) (fst e)) do
+        Array.unsafe_set dst (!q + 1) (Array.unsafe_get dst !q);
+        decr q
+      done;
+      Array.unsafe_set dst (!q + 1) e
+    done
+  in
+  (* [src] and [dst] hold the same elements from [lo] to [hi - 1]; afterwards [dst] holds them sorted *)
+  let rec sort src dst lo hi =
+    if hi - lo <= 8 then insertion dst lo hi
+    else begin
+      let mid = (lo + hi) / 2 in
+      sort dst src lo mid;
+      sort dst src mid hi;
+      merge src lo mid mid hi dst lo
+    end
+  in
+  sort (Array.copy a) a 0 (Array.length a)
 
 let leaf_sort (name, (elems : 'x in_chunk), nil, le) =
   Counters.add "chunkElements" (Array.length elems);
