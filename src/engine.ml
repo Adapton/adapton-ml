@@ -7,8 +7,9 @@
    "Incremental computation with names", OOPSLA 2015), reruns only the thunks whose inputs really changed, and reuses
    every other result.
 
-   Two modes, as adapton-rs's. Performance mode, the default, is Fumola's: for each name the newest node only, a
-   replaced thunk's trace removed with it, no history. History mode (ADAPTON_HISTORY=1, or [set_mode History]) is
+   Two modes, as adapton-rs's, and a third, Timing, that is Performance with nothing counted (see [mode]).
+   Performance mode, the default, is Fumola's: for each name the newest node only, a replaced thunk's trace removed
+   with it, no history. History mode (ADAPTON_HISTORY=1, or [set_mode History]) is
    Fumola's default mode: a replaced thunk's trace stays, every top-level edge and allocation stays, a name used for
    two things within one evaluation fails (Nominal Adapton's double use), and the engine keeps a [History.t]: every
    event, node version and edge, with Fumola's meta-times, node ids and edge ids, logged at the moments Fumola's
@@ -23,8 +24,10 @@
    puts; a closure made afresh never matches, and its thunk reruns on every put (correct, but no reuse).
 
    The graph is a mutable hash table from names to slots, and the slots, edges and traces point at one another, as
-   Jane Street's Incremental's nodes do; [scratch] runs on a copy of it (made in time linear in the graph). Everything is single-threaded, as Fumola's is. *)
-
+   Jane Street's Incremental's nodes do: a name is looked up in the table once, to find its slot, and from there an
+   edge reaches its target's slot, a slot its readers, and a thunk its trace, all by pointer. No edge is looked up by
+   its id. [scratch] runs on a copy of the graph (made in time linear in it). Everything is single-threaded, as
+   Fumola's is. *)
 
 module SM = Map.Make (Symbol)
 
@@ -41,10 +44,6 @@ type body = { f : Obj.t; arg : Obj.t }
 let run (b : body) : value = (Obj.obj b.f : Obj.t -> Obj.t) b.arg
 
 let same_body a b = a.f == b.f && same_value a.arg b.arg
-
-(* The graph's objects point at one another, as Jane Street's Incremental's nodes do: a name is looked up in a hash
-   table once, to find its slot, and from there an edge reaches its target's slot, a slot its readers, and a thunk its
-   trace, all by pointer. No edge is looked up by its id. *)
 
 (* an edge of the graph: a get, a force or an allocation by a thunk (its source) or the top level *)
 type edge = {
@@ -148,10 +147,6 @@ let e = ref (fresh ())
 
 (* ---- the graph: one mutable hash table from names to slots. [scratch] copies it. *)
 
-(* The table from names to slots: open addressing with linear probing, each entry's hash in an int array beside the
-   slots, so that a probe compares ints in one array and follows a pointer only on a match (a name and its slot are
-   compared physically first). Stdlib's Hashtbl followed a bucket's list and called [Symbol.equal] for each entry: the
-   commonest costs of a repair, in perf's profile. Slots are never removed; the table doubles at half full. *)
 (* the top level, as an edge's source; and the table's empty entries *)
 let nowhere = { name = Symbol.text "(top level)"; node = N_none; readers = [||]; nreaders = 0; dead = 0 }
 let no_hist = { source_meta = 0; target_meta = 0; meta_times = (0, 0) }
@@ -161,6 +156,9 @@ let no_hist = { source_meta = 0; target_meta = 0; meta_times = (0, 0) }
    the same target at the same point; else it ends removed. *)
 let pending_hist = { source_meta = 0; target_meta = 0; meta_times = (0, 0) }
 
+(* The table from names to slots: open addressing with linear probing, each entry's hash in an int array beside the
+   slots, so that a probe compares ints in one array and follows a pointer only on a match (a name and its slot are
+   compared physically first). Slots are never removed; the table doubles at half full. *)
 module ST = struct
   let blank = nowhere
 
@@ -468,8 +466,7 @@ let reusable (f : frame) (target : slot) =
 
 (* (performance mode) The top level reads as Incremental's observers do: a get or force there records no edge. Its
    edges could only be signaled, never repaired (no thunk holds them), and performance mode keeps no history to show
-   them in: before, it kept the top level's newest edge to each target, each get there allocating one and removing the
-   one before. A force there runs on [detached], an edge in no trace and no slot's readers (not live: nothing updates
+   them in. A force there runs on [detached], an edge in no trace and no slot's readers (not live: nothing updates
    it). History mode keeps every top-level edge, as Fumola's does. *)
 let observing () = !e.stack = [] && not !e.history_on
 
