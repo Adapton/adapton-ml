@@ -179,9 +179,11 @@ module ST = struct
     if x = h then
       let s = Array.unsafe_get ss i in
       if s.name == id || Symbol.equal s.name id then s else probe hs ss mask h id ((i + 1) land mask)
-    else if x = -1 then raise Not_found
+    else if x = -1 then blank
     else probe hs ss mask h id ((i + 1) land mask)
 
+  (* the slot named [id], or [blank] when there is none: no option and no exception, so a lookup allocates nothing
+     and, compiled to JavaScript, a name's first put throws nothing *)
   let find t (id : Symbol.t) =
     let h = Symbol.hash id and hs = t.hs in
     let mask = Array.length hs - 1 in
@@ -218,16 +220,18 @@ type graph = {
 
 let fresh_graph () = { slots = ST.create 4096; nodes = 0; edges = 0 }
 let g = ref (fresh_graph ())
-(* (by [find] and its exception, not [find_opt], whose [Some] would be allocated at every get, put and force) *)
-let slot_find id = match ST.find !g.slots id with s -> Some s | exception Not_found -> None
+
+(* the slot named [id]; [nowhere], whose node is [N_none], when there is none *)
+let slot_find id = ST.find !g.slots id
 
 let slot_of id =
-  match ST.find !g.slots id with
-  | s -> s
-  | exception Not_found ->
-      let s = { name = id; node = N_none; readers = [||]; nreaders = 0; dead = 0 } in
-      ST.add !g.slots s;
-      s
+  let s = slot_find id in
+  if s != nowhere then s
+  else begin
+    let s = { name = id; node = N_none; readers = [||]; nreaders = 0; dead = 0 } in
+    ST.add !g.slots s;
+    s
+  end
 
 (* The running thunks' edges so far, as a stack: each frame's edges from its [fstart] to the top, the innermost
    frame's last. A thunk's trace is copied out of it when its evaluation ends (no list of edges built and reversed). *)
@@ -250,7 +254,7 @@ let trace_pop start =
   trace_len := start;
   t
 
-let node_find id = match slot_find id with Some { node = N_none; _ } | None -> None | Some s -> Some s.node
+let node_find id = match (slot_find id).node with N_none -> None | n -> Some n
 
 let node_set (s : slot) n =
   (match s.node with N_none -> !g.nodes <- !g.nodes + 1 | _ -> ());
@@ -689,11 +693,12 @@ let put (c : 'a cell) (v : 'a) =
     part alone, so a put that leaves it unchanged signals nothing through this edge. Read it at the part's type. *)
 let get_at (c : 'a cell) (p : Proj.t) : 'b =
   !e.meta <- !e.meta + 1;
-  let s, v =
-    match slot_find c.cell_name with
-    | Some ({ node = N_cell v; _ } as s) -> (s, v)
-    | Some { node = N_thunk _; _ } -> fail "get of `%s`, a thunk; force it" (Symbol.to_string c.cell_name)
-    | _ -> fail "get of `%s`, which no cell is named" (Symbol.to_string c.cell_name)
+  let s = slot_find c.cell_name in
+  let v =
+    match s.node with
+    | N_cell v -> v
+    | N_thunk _ -> fail "get of `%s`, a thunk; force it" (Symbol.to_string c.cell_name)
+    | N_none -> fail "get of `%s`, which no cell is named" (Symbol.to_string c.cell_name)
   in
   let part =
     match p with
@@ -722,12 +727,6 @@ let thunk (name : Symbol.t) (f : 'a -> 'b) (arg : 'a) : 'b thunk =
   put_node id (N_thunk { body; space = !e.space; result = None; result_meta = 0; trace = [||] });
   if !counting then st.puts <- st.puts + 1;
   { thunk_name = id }
-
-let thunk_slot id =
-  match slot_find id with
-  | Some ({ node = N_thunk t; _ } as s) -> (s, t)
-  | Some { node = N_cell _; _ } -> fail "force of `%s`, a cell; get it" (Symbol.to_string id)
-  | _ -> fail "force of `%s`, which no thunk is named" (Symbol.to_string id)
 
 let thunk_of (s : slot) =
   match s.node with
@@ -909,8 +908,11 @@ and evaluate (s : slot) (demand : edge) : value =
   v
 
 let force_named ?proj id =
-  let s, t = thunk_slot id in
-  force_slot ?proj s t
+  let s = slot_find id in
+  match s.node with
+  | N_thunk t -> force_slot ?proj s t
+  | N_cell _ -> fail "force of `%s`, a cell; get it" (Symbol.to_string id)
+  | N_none -> fail "force of `%s`, which no thunk is named" (Symbol.to_string id)
 
 (** [force t]: a thunk's result (Fumola: [force t]), computed now, repaired, or reused, and the force recorded. *)
 let force (t : 'a thunk) : 'a =
