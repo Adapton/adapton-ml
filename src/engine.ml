@@ -57,18 +57,23 @@ type action =
 (* an edge of the graph: a get, a force or an allocation by a thunk (its source) or the top level *)
 type edge = {
   id : int;  (** its id, as Fumola numbers edges (from [first_edge_id]) *)
-  source : slot option;  (** the thunk whose trace this edge is in; [None] for the top level *)
-  source_meta : int;  (** (history) the meta-time of that thunk's version (0 for the top level) *)
+  source : slot;  (** the thunk whose trace this edge is in; [nowhere] for the top level *)
   target : slot;
-  target_meta : int;  (** (history) the meta-time of the access; for an allocation, of the version it made *)
   mutable action : action;
-  mutable meta_times : int * int;  (** (history) when it began and ended: equal, but for a completed force *)
+  hist : hist;  (** (history) its meta-times; in performance mode [no_hist], shared by every edge *)
   mutable signaled : bool;  (** marked by a change upstream; cleared when a repair finds the value seen still holds *)
   mutable live : bool;  (** in the graph; false once removed (a RemoveEdge event) *)
 }
 
 (* a name's place in the graph: what it holds now, and every live edge that reads it, in the order made (ids
    ascending) *)
+(* (history) what only history mode logs of an edge: kept apart, so that an edge in performance mode is 8 words *)
+and hist = {
+  source_meta : int;  (** the meta-time of its source thunk's version (0 for the top level) *)
+  target_meta : int;  (** the meta-time of the access; for an allocation, of the version it made *)
+  mutable meta_times : int * int;  (** when it began and ended: equal, but for a completed force *)
+}
+
 and slot = {
   name : Symbol.t;
   mutable node : node;  (** [N_none] only before the first put (no option: no [Some] allocated at each put) *)
@@ -138,8 +143,12 @@ let e = ref (fresh ())
    slots, so that a probe compares ints in one array and follows a pointer only on a match (a name and its slot are
    compared physically first). Stdlib's Hashtbl followed a bucket's list and called [Symbol.equal] for each entry: the
    commonest costs of a repair, in perf's profile. Slots are never removed; the table doubles at half full. *)
+(* the top level, as an edge's source; and the table's empty entries *)
+let nowhere = { name = Symbol.text "(top level)"; node = N_none; readers = [||]; nreaders = 0; dead = 0 }
+let no_hist = { source_meta = 0; target_meta = 0; meta_times = (0, 0) }
+
 module ST = struct
-  let blank = { name = Symbol.nat 0; node = N_none; readers = [||]; nreaders = 0; dead = 0 }
+  let blank = nowhere
 
   type t = { mutable hs : int array; mutable ss : slot array; mutable count : int }
 
@@ -315,7 +324,7 @@ let node_id name : History.node_id = { space = Some name; meta_time = version na
 let show_body b = History.show b.arg
 let body_of (s : slot) = match s.node with N_thunk t -> show_body t.body | _ -> ""
 let proj_text = function [] -> None | p -> Some (Proj.to_string ~show:History.show p)
-let source_name (x : edge) = Option.map (fun (s : slot) -> s.name) x.source
+let source_name (x : edge) = if x.source == nowhere then None else Some x.source.name
 
 let edge_record (x : edge) : History.edge =
   let action : History.action =
@@ -327,10 +336,10 @@ let edge_record (x : edge) : History.edge =
     | Put (A_thunk (b, _)) -> A_put (show_body b)
   in
   {
-    source = { space = source_name x; meta_time = x.source_meta };
-    target = { space = Some x.target.name; meta_time = x.target_meta };
+    source = { space = source_name x; meta_time = x.hist.source_meta };
+    target = { space = Some x.target.name; meta_time = x.hist.target_meta };
     action;
-    meta_times = x.meta_times;
+    meta_times = x.hist.meta_times;
     signaled = x.signaled;
   }
 
@@ -371,9 +380,6 @@ let remove_edge (x : edge) =
     ev (History.Remove_edge x.id)
   end
 
-(* (performance mode) every edge's meta-times, which only history mode logs: no pair allocated per edge *)
-let no_times = (0, 0)
-
 (* (performance mode) The top level reads as Incremental's observers do: a get or force there records no edge. Its
    edges could only be signaled, never repaired (no thunk holds them), and performance mode keeps no history to show
    them in: before, it kept the top level's newest edge to each target, each get there allocating one and removing the
@@ -381,17 +387,13 @@ let no_times = (0, 0)
    it). History mode keeps every top-level edge, as Fumola's does. *)
 let observing () = !e.stack = [] && not !e.history_on
 
-let nowhere = { name = Symbol.text "(top level)"; node = N_none; readers = [||]; nreaders = 0; dead = 0 }
-
 let detached =
   {
     id = 0;
-    source = None;
-    source_meta = 0;
+    source = nowhere;
     target = nowhere;
-    target_meta = 0;
     action = Force (None, []);
-    meta_times = (0, 0);
+    hist = no_hist;
     signaled = false;
     live = false;
   }
@@ -402,16 +404,21 @@ let new_edge ?meta_begin (target : slot) target_meta action =
   let en = !e in
   let id = en.next_edge in
   en.next_edge <- id + 1;
-  let source, source_meta = match en.stack with f :: _ -> (Some f.node, f.version) | [] -> (None, 0) in
+  let source = match en.stack with f :: _ -> f.node | [] -> nowhere in
   let x =
     {
       id;
       source;
-      source_meta;
       target;
-      target_meta;
       action;
-      meta_times = (if en.history_on then ((match meta_begin with Some m -> m | None -> en.meta), en.meta) else no_times);
+      hist =
+        (if en.history_on then
+           {
+             source_meta = (match en.stack with f :: _ -> f.version | [] -> 0);
+             target_meta;
+             meta_times = ((match meta_begin with Some m -> m | None -> en.meta), en.meta);
+           }
+         else no_hist);
       signaled = false;
       live = true;
     }
@@ -454,7 +461,7 @@ let set_signaled (x : edge) b =
 let signal (target : slot) (fresh : value option) (from : History.node_id) =
   let observed =
     readers_exists
-      (fun x -> match x.action with Get _ | Force _ -> true | Put _ -> x.source <> None)
+      (fun x -> match x.action with Get _ | Force _ -> true | Put _ -> x.source != nowhere)
       target
   in
   if observed then begin
@@ -477,15 +484,15 @@ let signal (target : slot) (fresh : value option) (from : History.node_id) =
                   | _ -> ( match Option.bind fresh (Proj.apply p) with None -> true | Some n -> not (same_value seen n)))
               | Force _ -> true
               | Put a ->
-                  (not forces_only) && edge.source <> None
+                  (not forces_only) && edge.source != nowhere
                   && (match now with N_none -> false | n -> not (alloc_same a n))
             in
             if misaligned then begin
               set_signaled edge true;
               if log_on then
                 Printf.eprintf "signal edge %d -> %s from %s\n" edge.id (Symbol.to_string t.name)
-                  (match edge.source with Some s -> Symbol.to_string s.name | None -> "top");
-              match edge.source with Some src -> Stack.push (src, true) work | None -> ()
+                  (if edge.source == nowhere then "top" else Symbol.to_string edge.source.name);
+              if edge.source != nowhere then Stack.push (edge.source, true) work
             end
           end)
         t
@@ -503,8 +510,9 @@ let check_double_use (s : slot) node =
       readers_iter
         (fun (x : edge) ->
           match x with
-          | { action = Put a; source = Some src; source_meta; _ }
-            when (not (alloc_same a node)) && Stdlib.List.exists (fun f -> f.node == src && f.version = source_meta) !e.stack ->
+          | { action = Put a; source = src; hist = { source_meta; _ }; _ }
+            when src != nowhere && (not (alloc_same a node))
+                 && Stdlib.List.exists (fun f -> f.node == src && f.version = source_meta) !e.stack ->
               fail "double use of `%s`: `%s`, still running, allocated something else under it (edge %d); now `%s` puts another"
                 (Symbol.to_string s.name) (Symbol.to_string src.name) x.id (Symbol.to_string top.node.name)
           | _ -> ())
@@ -774,7 +782,7 @@ and evaluate (s : slot) (demand : edge) : value =
         (match demand.action with
         | Force (_, p) -> demand.action <- Force (Some (match Proj.apply p v with Some y -> y | None -> v), p)
         | _ -> ());
-        if !e.history_on then demand.meta_times <- (f.meta_begin, m);
+        if demand.hist != no_hist then demand.hist.meta_times <- (f.meta_begin, m);
         demand.signaled <- false
       end;
       if any_signaled trace then set_signaled demand true;
@@ -840,12 +848,14 @@ let copy_graph (gr : graph) (stack : frame list) =
   let slots = ST.create (ST.length gr.slots) in
   ST.iter (fun (s : slot) -> ST.add slots { s with readers = [||]; nreaders = 0; dead = 0 }) gr.slots;
   let edges = Hashtbl.create 1024 in
-  let slot (s : slot) = ST.find slots s.name in
+  let slot (s : slot) = if s == nowhere then nowhere else ST.find slots s.name in
   let edge (x : edge) =
     match Hashtbl.find_opt edges x.id with
     | Some y -> y
     | None ->
-        let y = { x with source = Option.map slot x.source; target = slot x.target } in
+        let y =
+          { x with source = slot x.source; target = slot x.target; hist = (if x.hist == no_hist then no_hist else { x.hist with source_meta = x.hist.source_meta }) }
+        in
         Hashtbl.replace edges x.id y;
         y
   in
