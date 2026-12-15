@@ -131,15 +131,61 @@ let e = ref (fresh ())
 
 (* ---- the graph: one mutable hash table from names to slots. [scratch] copies it. *)
 
-module ST = Hashtbl.Make (struct
-  type t = Symbol.t
+(* The table from names to slots: open addressing with linear probing, each entry's hash in an int array beside the
+   slots, so that a probe compares ints in one array and follows a pointer only on a match (a name and its slot are
+   compared physically first). Stdlib's Hashtbl followed a bucket's list and called [Symbol.equal] for each entry: the
+   commonest costs of a repair, in perf's profile. Slots are never removed; the table doubles at half full. *)
+module ST = struct
+  let blank = { name = Symbol.nat 0; node = None; readers = [||]; nreaders = 0; dead = 0 }
 
-  let equal = Symbol.equal
-  let hash = Symbol.hash
-end)
+  type t = { mutable hs : int array; mutable ss : slot array; mutable count : int }
+
+  let create n =
+    let cap = ref 16 in
+    while !cap < 2 * n do cap := 2 * !cap done;
+    { hs = Array.make !cap (-1); ss = Array.make !cap blank; count = 0 }
+
+  let length t = t.count
+
+  (* (the probes as closed functions of their arguments: a local closure would be allocated at every lookup) *)
+  let rec probe hs ss mask h (id : Symbol.t) i =
+    let x = Array.unsafe_get hs i in
+    if x = h then
+      let s = Array.unsafe_get ss i in
+      if s.name == id || Symbol.equal s.name id then s else probe hs ss mask h id ((i + 1) land mask)
+    else if x = -1 then raise Not_found
+    else probe hs ss mask h id ((i + 1) land mask)
+
+  let find t (id : Symbol.t) =
+    let h = Symbol.hash id and hs = t.hs in
+    let mask = Array.length hs - 1 in
+    probe hs t.ss mask h id (h land mask)
+
+  let rec free hs mask i = if Array.unsafe_get hs i = -1 then i else free hs mask ((i + 1) land mask)
+
+  let rec insert hs ss (s : slot) =
+    let h = Symbol.hash s.name in
+    let i = free hs (Array.length hs - 1) (h land (Array.length hs - 1)) in
+    hs.(i) <- h;
+    ss.(i) <- s
+
+  (* (a name not in the table already) *)
+  and add t (s : slot) =
+    if 2 * (t.count + 1) > Array.length t.hs then begin
+      let cap = 2 * Array.length t.hs in
+      let hs = Array.make cap (-1) and ss = Array.make cap blank in
+      Array.iteri (fun i h -> if h <> -1 then insert hs ss t.ss.(i)) t.hs;
+      t.hs <- hs;
+      t.ss <- ss
+    end;
+    insert t.hs t.ss s;
+    t.count <- t.count + 1
+
+  let iter f t = Array.iteri (fun i h -> if h <> -1 then f t.ss.(i)) t.hs
+end
 
 type graph = {
-  slots : slot ST.t;
+  slots : ST.t;
   mutable nodes : int;  (** slots holding a node *)
   mutable edges : int;  (** live edges *)
 }
@@ -154,7 +200,7 @@ let slot_of id =
   | s -> s
   | exception Not_found ->
       let s = { name = id; node = None; readers = [||]; nreaders = 0; dead = 0 } in
-      ST.add !g.slots id s;
+      ST.add !g.slots s;
       s
 
 (* The running thunks' edges so far, as a stack: each frame's edges from its [fstart] to the top, the innermost
@@ -789,7 +835,7 @@ let poke (c : 'a cell) (v : 'a) = put_node ~poke:true c.cell_name (N_cell (Obj.r
    graph) *)
 let copy_graph (gr : graph) (stack : frame list) =
   let slots = ST.create (ST.length gr.slots) in
-  ST.iter (fun id (s : slot) -> ST.replace slots id { s with readers = [||]; nreaders = 0; dead = 0 }) gr.slots;
+  ST.iter (fun (s : slot) -> ST.add slots { s with readers = [||]; nreaders = 0; dead = 0 }) gr.slots;
   let edges = Hashtbl.create 1024 in
   let slot (s : slot) = ST.find slots s.name in
   let edge (x : edge) =
@@ -801,7 +847,7 @@ let copy_graph (gr : graph) (stack : frame list) =
         y
   in
   ST.iter
-    (fun _ (s : slot) ->
+    (fun (s : slot) ->
       let s' = slot s in
       readers_iter (fun x -> readers_add s' (edge x)) s;
       match s.node with
