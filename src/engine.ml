@@ -62,7 +62,13 @@ type edge = {
   mutable meta_times : int * int;  (** (history) when it began and ended: equal, but for a completed force *)
   mutable signaled : bool;  (** marked by a change upstream; cleared when a repair finds the value seen still holds *)
   mutable live : bool;  (** in the graph; false once removed (a RemoveEdge event) *)
+  owner : dirt;  (** the count of signaled edges in the trace this edge is in (its source's, as it ran) *)
 }
+
+(* How many of one trace's edges are live and signaled, kept as edges are signaled, aligned and removed, as
+   Incremental keeps a node's staleness in the node: whether a thunk is dirty is then one read, not a walk of its
+   trace. Each evaluation makes one; the top level's edges share [top_dirt], which nothing reads. *)
+and dirt = { did : int; mutable dirty : int }
 
 (* a name's place in the graph: what it holds now, and every live edge that reads it, in the order made (ids
    ascending) *)
@@ -80,6 +86,7 @@ and thunk_node = {
   result : value option;
   result_meta : int;  (** (history) the meta-time the result was made at *)
   trace : edge array;
+  dirt : dirt;  (** its trace's count of signaled edges *)
 }
 
 and node = N_cell of value | N_thunk of thunk_node
@@ -88,6 +95,7 @@ type frame = {
   node : slot;
   version : int;  (** (history) the meta-time of the version being evaluated *)
   meta_begin : int;  (** (history) the meta-time the evaluation began at *)
+  fdirt : dirt;  (** the count for the trace being made *)
   fstart : int;  (** where its edges begin in [trace_buf]: they are [trace_buf.(fstart .. trace_len - 1)] *)
   saved_space : Symbol.t option;
 }
@@ -113,6 +121,15 @@ type engine = {
 
 (** The first edge's id, as Fumola's. *)
 let first_edge_id = 1001
+
+let next_dirt = ref 0
+
+let new_dirt () =
+  incr next_dirt;
+  { did = !next_dirt; dirty = 0 }
+
+let top_dirt = new_dirt ()
+let no_dirt = new_dirt () (* (an empty trace's, which no edge is in) *)
 
 let fresh () =
   {
@@ -317,6 +334,7 @@ let resolve name = match !e.space with None -> name | Some space -> Symbol.call 
 let remove_edge (x : edge) =
   if x.live then begin
     x.live <- false;
+    if x.signaled then x.owner.dirty <- x.owner.dirty - 1;
     !g.edges <- !g.edges - 1;
     let t = x.target in
     t.dead <- t.dead + 1;
@@ -332,7 +350,7 @@ let new_edge ?meta_begin (target : slot) target_meta action =
   let en = !e in
   let id = en.next_edge in
   en.next_edge <- id + 1;
-  let source, source_meta = match en.stack with f :: _ -> (Some f.node, f.version) | [] -> (None, 0) in
+  let source, source_meta, owner = match en.stack with f :: _ -> (Some f.node, f.version, f.fdirt) | [] -> (None, 0, top_dirt) in
   let x =
     {
       id;
@@ -344,6 +362,7 @@ let new_edge ?meta_begin (target : slot) target_meta action =
       meta_times = (if en.history_on then ((match meta_begin with Some m -> m | None -> en.meta), en.meta) else no_times);
       signaled = false;
       live = true;
+      owner;
     }
   in
   (match en.stack with
@@ -367,14 +386,15 @@ let alloc_same a n =
   | _ -> false
 
 let edge_signaled (x : edge) = x.live && x.signaled
-let any_signaled trace = Array.exists edge_signaled trace
+let any_signaled trace = Array.exists edge_signaled trace [@@ocaml.warning "-32"]
 
 (* whether the thunk in slot [s] has a signaled edge in its trace *)
-let thunk_dirty (s : slot) = match s.node with Some (N_thunk t) -> any_signaled t.trace | _ -> false
+let thunk_dirty (s : slot) = match s.node with Some (N_thunk t) -> t.dirt.dirty > 0 | _ -> false
 
 (* an edge's status set, with an EdgeSignaled or EdgeAligned event and the edge as it now stands *)
 let set_signaled (x : edge) b =
   if x.live then begin
+    if x.signaled <> b then x.owner.dirty <- (x.owner.dirty + if b then 1 else -1);
     x.signaled <- b;
     ev (if b then History.Edge_signaled x.id else History.Edge_aligned x.id);
     log_edge x
@@ -549,7 +569,7 @@ let get (c : 'a cell) : 'a = get_at c Proj.none
 let thunk (name : Symbol.t) (f : 'a -> 'b) (arg : 'a) : 'b thunk =
   let id = resolve name in
   let body = { f = Obj.repr f; arg = Obj.repr arg; run = (fun () -> Obj.repr (f arg)) } in
-  put_node id (N_thunk { body; space = !e.space; result = None; result_meta = 0; trace = [||] });
+  put_node id (N_thunk { body; space = !e.space; result = None; result_meta = 0; trace = [||]; dirt = no_dirt });
   st.puts <- st.puts + 1;
   { thunk_name = id }
 
@@ -583,7 +603,7 @@ let rec force_slot ?repairing ?(proj = Proj.none) (s : slot) (t : thunk_node) : 
             new_edge s m (Force (Some seen, proj))
       in
       ev (History.Force_begin (demand.id, Some t.result_meta));
-      if not (any_signaled t.trace) then begin
+      if t.dirt.dirty = 0 then begin
         ev (History.Force_end demand.id);
         if log_on then Printf.eprintf "force %s: cached, clean\n" (Symbol.to_string s.name);
         st.reuses <- st.reuses + 1;
@@ -592,7 +612,7 @@ let rec force_slot ?repairing ?(proj = Proj.none) (s : slot) (t : thunk_node) : 
       else begin
         let nid = node_id s.name in
         ev (History.Repair_begin nid);
-        repair s nid demand t.trace
+        repair s nid demand t.trace t.dirt
       end
   | None ->
       let demand =
@@ -614,7 +634,7 @@ let rec force_slot ?repairing ?(proj = Proj.none) (s : slot) (t : thunk_node) : 
    that signals an edge it already passed walks again (Nominal Adapton's all-clean-out). All aligned: the cached result
    stands (RepairEnd aligned, ForceEnd). One not: the old trace leaves the graph (RemoveEdge), the meta-time ticks, and
    a new version is evaluated (AddNode, RepairEnd re-evaluated) on the same demand edge. *)
-and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
+and repair (s : slot) (nid : History.node_id) (demand : edge) trace (dirt : dirt) : value =
   let n = Array.length trace in
   let rec walk i =
     i >= n
@@ -648,7 +668,7 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
            walk (i + 1)
          end
   in
-  let rec loop () = walk 0 && if any_signaled trace then loop () else true in
+  let rec loop () = walk 0 && if dirt.dirty > 0 then loop () else true in
   if loop () then begin
     ev (History.Repair_end (nid, Aligned));
     ev (History.Force_end demand.id);
@@ -660,7 +680,7 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
     Array.iter remove_edge trace;
     !e.meta <- !e.meta + 1;
     let m = !e.meta in
-    (match s.node with Some (N_thunk t) -> s.node <- Some (N_thunk { t with trace = [||]; result = None }) | _ -> ());
+    (match s.node with Some (N_thunk t) -> s.node <- Some (N_thunk { t with trace = [||]; dirt = no_dirt; result = None }) | _ -> ());
     if !e.history_on then !e.versions <- SM.add s.name m !e.versions;
     log_node s m;
     ev (History.Add_node { space = Some s.name; meta_time = m });
@@ -678,7 +698,7 @@ and evaluate (s : slot) (demand : edge) : value =
   let t = thunk_of s in
   if Stdlib.List.exists (fun f -> f.node == s) !e.stack then fail "`%s` forces itself" (Symbol.to_string s.name);
   Array.iter remove_edge t.trace;
-  let frame = { node = s; version = version s.name; meta_begin = !e.meta; fstart = !trace_len; saved_space = !e.space } in
+  let frame = { node = s; version = version s.name; meta_begin = !e.meta; fdirt = new_dirt (); fstart = !trace_len; saved_space = !e.space } in
   !e.stack <- frame :: !e.stack;
   !e.space <- t.space;
   let v =
@@ -697,7 +717,7 @@ and evaluate (s : slot) (demand : edge) : value =
   (match !e.stack with
   | f :: rest ->
       let trace = trace_pop f.fstart in
-      (match s.node with Some (N_thunk t) -> s.node <- Some (N_thunk { t with result = Some v; result_meta = m; trace }) | _ -> ());
+      (match s.node with Some (N_thunk t) -> s.node <- Some (N_thunk { t with result = Some v; result_meta = m; trace; dirt = f.fdirt }) | _ -> ());
       !e.stack <- rest;
       !e.space <- f.saved_space;
       log_node s f.version;
@@ -707,9 +727,10 @@ and evaluate (s : slot) (demand : edge) : value =
         | Force (_, p) -> demand.action <- Force (Some (match Proj.apply p v with Some y -> y | None -> v), p)
         | _ -> ());
         if !e.history_on then demand.meta_times <- (f.meta_begin, m);
+        if demand.signaled then demand.owner.dirty <- demand.owner.dirty - 1;
         demand.signaled <- false
       end;
-      if any_signaled trace then set_signaled demand true;
+      if f.fdirt.dirty > 0 then set_signaled demand true;
       ev (History.Update_edge demand.id);
       log_edge demand
   | [] -> fail "the stack");
@@ -772,12 +793,21 @@ let copy_graph (gr : graph) (stack : frame list) =
   let slots = ST.create (ST.length gr.slots) in
   ST.iter (fun id (s : slot) -> ST.replace slots id { s with readers = [||]; nreaders = 0; dead = 0 }) gr.slots;
   let edges = Hashtbl.create 1024 in
+  let dirts = Hashtbl.create 1024 in
+  let dirt (d : dirt) =
+    match Hashtbl.find_opt dirts d.did with
+    | Some d' -> d'
+    | None ->
+        let d' = { d with dirty = d.dirty } in
+        Hashtbl.replace dirts d.did d';
+        d'
+  in
   let slot (s : slot) = ST.find slots s.name in
   let edge (x : edge) =
     match Hashtbl.find_opt edges x.id with
     | Some y -> y
     | None ->
-        let y = { x with source = Option.map slot x.source; target = slot x.target } in
+        let y = { x with source = Option.map slot x.source; target = slot x.target; owner = dirt x.owner } in
         Hashtbl.replace edges x.id y;
         y
   in
@@ -786,12 +816,12 @@ let copy_graph (gr : graph) (stack : frame list) =
       let s' = slot s in
       readers_iter (fun x -> readers_add s' (edge x)) s;
       match s.node with
-      | Some (N_thunk t) -> s'.node <- Some (N_thunk { t with trace = Array.map edge t.trace })
+      | Some (N_thunk t) -> s'.node <- Some (N_thunk { t with trace = Array.map edge t.trace; dirt = dirt t.dirt })
       | _ -> ())
     gr.slots;
   let top_edges = ST.create (ST.length gr.top_edges) in
   ST.iter (fun k x -> ST.replace top_edges k (edge x)) gr.top_edges;
-  let stack = Stdlib.List.map (fun f -> { f with node = slot f.node }) stack in
+  let stack = Stdlib.List.map (fun f -> { f with node = slot f.node; fdirt = dirt f.fdirt }) stack in
   let buf = Array.map edge (Array.sub !trace_buf 0 !trace_len) in
   ({ slots; top_edges; nodes = gr.nodes; edges = gr.edges }, stack, buf)
 
