@@ -82,6 +82,16 @@ OCaml has no types at run time. The same program logs the same history in Fumola
 and thunk bodies print: [adapton-consensus](https://github.com/Adapton/adapton-consensus) checks it on report 92's merge
 sort, and `dune test` checks Fumola's own tests' event lists. Counters are pokes in history mode, as Fumola's are.
 
+## The list-tree incremental isomorphism
+
+[`src/list_tree.ml`](src/list_tree.ml) turns a list of named cells into a chunked level tree, and the tree into a list
+again, each by a DCG: an edit to the list repairs the tree, and an edit to the tree repairs the list made from it. The
+tree's own edits (`remove`, `replace`) find their place by descending from the root, and put exactly the cells that
+editing the list and building the tree again from scratch would hold, so a program can edit its input as a tree and
+still get back the list it stands for. The test checks both ways of editing against a build from scratch, after every
+edit (240 runs, up to 300 elements, K from 0 to 3). It is the merge sort's precursor in the standard (the experiments
+`listtree-list` and `listtree-tree`).
+
 ## The merge sort
 
 [`src/level_tree.ml`](src/level_tree.ml) is adapton-rs's `level_tree`, which is Fumola's `levelTree`, with the same
