@@ -544,6 +544,94 @@ let () =
       check "only that step re-ran" (!stepped = 1);
       check "and a path of the tree" ((stats ()).reevaluations < 60))
 
+(* ---- the list-tree incremental isomorphism: list -> chunked level tree -> list, edits on either side *)
+
+let lt_space = Symbol.text "inputTree"
+let lt_in_tree (k, head) = within_space lt_space (fun () -> List_tree.from_list k head)
+let lt_out_a t = within_space (Symbol.text "outputTree") (fun () -> List_tree.out_tree (force t))
+let lt_out_b root = within_space (Symbol.text "outputTree") (fun () -> List_tree.out_tree (get root))
+let lt_le (a : int) b = a <= b
+let lt_sort_a (k, t) = within_space (Symbol.text "outputTree") (fun () -> List_tree.sort_tree k lt_le (force t))
+let lt_sort_b (k, root) = within_space (Symbol.text "outputTree") (fun () -> List_tree.sort_tree k lt_le (get root))
+let show_int = string_of_int
+
+(* one run: n elements chunked at k, [edits] (position, Some value to replace or None to remove), in mode A (edits on
+   the list, the tree and the output repaired) or B (edits on the tree, the output repaired); after each, the tree is
+   checked against a build from scratch and the output against the edited elements *)
+let lt_run ?(sort = false) ~tree_edits n k seed edits =
+  reset ();
+  let raw = Array.map (fun (i, x) -> (Symbol.nat i, x)) (Random.generate_random_input seed n) in
+  let head = within_space (Symbol.text "inputList") (fun () -> cell (Symbol.text "inputHead") (List.of_array raw)) in
+  ignore (List_tree.make_nil ());
+  let in_tree = thunk (Symbol.text "InTree") lt_in_tree (k, head) in
+  let root = timed "inputTree" (fun () -> if tree_edits then Some (cell (Symbol.text "treeRoot") (force in_tree)) else (ignore (force in_tree); None)) in
+  let out =
+    match (root, sort) with
+    | Some r, false -> thunk (Symbol.text "OutTree") lt_out_b r
+    | None, false -> thunk (Symbol.text "OutTree") lt_out_a in_tree
+    | Some r, true -> thunk (Symbol.text "OutTree") lt_sort_b (k, r)
+    | None, true -> thunk (Symbol.text "OutTree") lt_sort_a (k, in_tree)
+  in
+  timed "outputTree" (fun () -> ignore (force out));
+  let pos_tbl = Hashtbl.create n in
+  Array.iteri (fun i (s, _) -> Hashtbl.replace pos_tbl s i) raw;
+  let pos s = Hashtbl.find pos_tbl s in
+  let alive = Array.make n true and value = Array.map snd raw in
+  let prev = Array.init n (fun i -> i - 1) and next = Array.init n (fun i -> if i + 1 < n then i + 1 else -1) in
+  let list_cell i = if i < 0 then head else cell_at (Symbol.call (Symbol.text "inputList") (fst raw.(i))) in
+  let check_now what =
+    let items = Stdlib.List.filter_map (fun i -> if alive.(i) then Some (fst raw.(i), value.(i)) else None) (Stdlib.List.init n Fun.id) in
+    let items = Array.of_list items in
+    let got = List_tree.peek_out_vals (force out) in
+    let want = Array.map snd items in
+    if sort then Array.stable_sort compare want;
+    check (what ^ ": output") (got = want);
+    let t = match root with Some r -> peek r | None -> peek_thunk in_tree in
+    let txt = match t with Some (Some t) -> List_tree.peek_text ~show:show_int t | Some None -> "-" | None -> "?" in
+    let want = List_tree.scratch_text ~show:show_int k items in
+    if txt <> want then failwith (Printf.sprintf "%s: tree\n got  %s\n want %s" what txt want)
+  in
+  check_now "first";
+  Stdlib.List.iteri
+    (fun j (p, edit) ->
+      if alive.(p) then begin
+        let s = fst raw.(p) in
+        time_begin "edit";
+        (match (edit, root) with
+        | None, Some r -> List_tree.remove ~pos ~space:lt_space r s
+        | Some x, Some r -> List_tree.replace ~pos r s x
+        | None, None -> put (list_cell prev.(p)) (get (list_cell p))
+        | Some x, None -> put (list_cell prev.(p)) (Some { List.element = x; symbol = s; next = list_cell p }));
+        time_end "edit";
+        timed "repair" (fun () -> ignore (force out));
+        (match edit with
+        | None ->
+            alive.(p) <- false;
+            if prev.(p) >= 0 then next.(prev.(p)) <- next.(p);
+            if next.(p) >= 0 then prev.(next.(p)) <- prev.(p)
+        | Some x -> value.(p) <- x);
+        check_now (Printf.sprintf "n %d k %d seed %d edit %d (%d %s)" n k seed j p (match edit with None -> "remove" | Some x -> string_of_int x))
+      end)
+    edits
+
+let () =
+  test "list-tree: tree edits and list edits each agree with a build from scratch; the merge sort on it, with a sort" (fun () ->
+      let rng = Stdlib.Random.State.make [| 7 |] in
+      for trial = 0 to 239 do
+        let n = 1 + Stdlib.Random.State.int rng (if trial < 120 then 12 else 300) in
+        let k = trial mod 4 in
+        let edits =
+          Stdlib.List.init (1 + Stdlib.Random.State.int rng n) (fun _ ->
+              (Stdlib.Random.State.int rng n, if Stdlib.Random.State.int rng 4 = 0 then Some (Stdlib.Random.State.int rng 1000) else None))
+        in
+        if trial mod 6 = 0 then set_mode History;
+        lt_run ~tree_edits:true n k trial edits;
+        lt_run ~tree_edits:false n k trial edits;
+        lt_run ~sort:true ~tree_edits:true n k trial edits;
+        lt_run ~sort:true ~tree_edits:false n k trial edits;
+        set_mode Performance
+      done)
+
 let () =
   if !failures > 0 then (
     Printf.printf "%d failed\n" !failures;
