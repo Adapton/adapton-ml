@@ -198,22 +198,37 @@ end
 
 type graph = {
   slots : ST.t;
+  mutable last : slot;  (** the slot found last: a put and the force or get that follows it look up the same name *)
   mutable nodes : int;  (** slots holding a node *)
   mutable edges : int;  (** live edges *)
 }
 
-let fresh_graph () = { slots = ST.create 4096; nodes = 0; edges = 0 }
+let fresh_graph () = { slots = ST.create 4096; last = nowhere; nodes = 0; edges = 0 }
 let g = ref (fresh_graph ())
 (* (by [find] and its exception, not [find_opt], whose [Some] would be allocated at every get, put and force) *)
-let slot_find id = match ST.find !g.slots id with s -> Some s | exception Not_found -> None
+let slot_find id =
+  let gr = !g in
+  if gr.last.name == id then Some gr.last
+  else
+    match ST.find gr.slots id with
+    | s ->
+        gr.last <- s;
+        Some s
+    | exception Not_found -> None
 
 let slot_of id =
-  match ST.find !g.slots id with
-  | s -> s
-  | exception Not_found ->
-      let s = { name = id; node = N_none; readers = [||]; nreaders = 0; dead = 0 } in
-      ST.add !g.slots s;
-      s
+  let gr = !g in
+  if gr.last.name == id then gr.last
+  else
+    match ST.find gr.slots id with
+    | s ->
+        gr.last <- s;
+        s
+    | exception Not_found ->
+        let s = { name = id; node = N_none; readers = [||]; nreaders = 0; dead = 0 } in
+        ST.add gr.slots s;
+        gr.last <- s;
+        s
 
 (* The running thunks' edges so far, as a stack: each frame's edges from its [fstart] to the top, the innermost
    frame's last. A thunk's trace is copied out of it when its evaluation ends (no list of edges built and reversed). *)
@@ -873,7 +888,7 @@ let copy_graph (gr : graph) (stack : frame list) =
     gr.slots;
   let stack = Stdlib.List.map (fun f -> { f with node = slot f.node }) stack in
   let buf = Array.map edge (Array.sub !trace_buf 0 !trace_len) in
-  ({ slots; nodes = gr.nodes; edges = gr.edges }, stack, buf)
+  ({ slots; last = nowhere; nodes = gr.nodes; edges = gr.edges }, stack, buf)
 
 (** [scratch f]: run [f], then put the graph back as it was (Fumola: [A.scratch]). [f] runs on a copy of the graph
     (made in time linear in the graph), which is then dropped; the history's lists are persistent. *)
