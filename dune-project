@@ -9,5 +9,5 @@
 (package
  (name adapton)
  (synopsis "Adapton as an OCaml library: named cells and thunks, demanded computation graphs, change propagation")
- (description "Named cells and thunks over OCaml data in a demanded computation graph, repaired after an edit by change propagation, with Fumola's level trees and a chunked, demand-driven incremental merge sort. A performance mode by default; a history mode that logs every event, node version and edge, checked against the standard Fumola, adapton-rs and adapton-ml agreed on (Adapton/adapton-consensus).")
+ (description "Named cells and thunks over OCaml data in a demanded computation graph, repaired after an edit by change propagation. With projected gets and forces, hash tries whose lookups are incremental, loops as level trees of thunks, Fumola's level trees, and a chunked, demand-driven incremental merge sort on a level tree built from the input list. Three modes: timing, performance (with the engine's counts), and a history mode that logs every event, node version and edge. Checked against the Adapton standard, version 4, which adapton-rs, adapton-lean and Fumola also reproduce (Adapton/adapton-consensus).")
  (depends (ocaml (>= 4.14))))
