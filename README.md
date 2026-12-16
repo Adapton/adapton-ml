@@ -75,9 +75,10 @@ Values are stored without their types (`Obj.t`), as Fumola's are dynamic. Read a
 
 There are three modes (`Adapton.set_mode`). **Performance** is the default: the engine keeps its six counts (puts,
 gets, forces, misses, re-evaluations, reuses) and no history. **Timing** keeps neither, for measuring time alone.
-**History** keeps both. `Adapton.timed label f` (or `time_begin` and `time_end`) marks a span: in every mode it reads
-the clock around `f`; with counts on, it carries the counts within the span; in history mode it is logged as
-`timeBegin` and `timeEnd` events, which take no meta-time. `take_spans ()` returns the spans so far.
+**History** keeps both. `Adapton.timed label f` (or `time_begin` and `time_end`) marks a span. In every mode it reads
+the clock around `f` (`Adapton.clock`, which the program sets: `Unix.gettimeofday`, say), and `take_spans ()` returns
+the spans ended since its last call, each with its seconds. In history mode a span is also logged, as `timeBegin` and
+`timeEnd` events that take no meta-time, the `timeEnd` carrying the engine's six counts within the span.
 
 With `ADAPTON_HISTORY=1` (or `Adapton.set_mode History`) the engine runs Fumola's default
 mode, as adapton-rs's does: a replaced thunk's trace stays, every top-level edge and allocation stays, a name used for

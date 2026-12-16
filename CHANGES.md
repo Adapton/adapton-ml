@@ -13,8 +13,9 @@ The library now reproduces version 4 of the Adapton standard
 - **The list tree** (`List_tree`): a list of named cells becomes a chunked level tree by a DCG, and the tree a list
   again; tree edits (`remove`, `replace`) that agree with editing the list and building the tree again; and the merge
   sort on it (`sorted_stream`, `sort_tree`), whose edits walk no list (#5).
-- **Timed spans** (`time_begin`, `time_end`, `timed`, `take_spans`): each carries the engine's six counts within it
-  (puts, gets, forces, misses, re-evaluations, reuses), and is logged in the history (#5).
+- **Timed spans** (`time_begin`, `time_end`, `timed`, `take_spans`, on the clock `clock`): a span's seconds in every
+  mode; in history mode, `timeBegin` and `timeEnd` events, the latter with the engine's six counts within the span
+  (puts, gets, forces, misses, re-evaluations, reuses) (#5).
 - **Three modes** (`set_mode`): `Timing` (no counts, no history), `Performance` (counts; the default) and `History`
   (#5).
 - `thunk_at`: a thunk's handle by name (#5).
