@@ -71,16 +71,23 @@ What OCaml changes:
 
 Values are stored without their types (`Obj.t`), as Fumola's are dynamic. Read a name only at the type it was put with.
 
-## History mode and the event log
+## Modes, timed spans, and the event log
 
-Performance mode is the default. With `ADAPTON_HISTORY=1` (or `Adapton.set_mode History`) the engine runs Fumola's default
+There are three modes (`Adapton.set_mode`). **Performance** is the default: the engine keeps its six counts (puts,
+gets, forces, misses, re-evaluations, reuses) and no history. **Timing** keeps neither, for measuring time alone.
+**History** keeps both. `Adapton.timed label f` (or `time_begin` and `time_end`) marks a span. In every mode it reads
+the clock around `f` (`Adapton.clock`, which the program sets: `Unix.gettimeofday`, say), and `take_spans ()` returns
+the spans ended since its last call, each with its seconds. In history mode a span is also logged, as `timeBegin` and
+`timeEnd` events that take no meta-time, the `timeEnd` carrying the engine's six counts within the span.
+
+With `ADAPTON_HISTORY=1` (or `Adapton.set_mode History`) the engine runs Fumola's default
 mode, as adapton-rs's does: a replaced thunk's trace stays, every top-level edge and allocation stays, a name used for
 two things within one evaluation fails, and `Adapton.history ()` returns every event, node version and edge, with
 Fumola's meta-times, node ids `(space, time, meta-time)` and edge ids (from 1001). `History.to_json` writes them in the
 JSON of Fumola's `IntoJSON` (`{ "events": [...], "nodes": [...], "edges": [...] }`), values printed structurally, as
 OCaml has no types at run time. The same program logs the same history in Fumola, adapton-rs and here, up to how values
-and thunk bodies print: [adapton-consensus](https://github.com/Adapton/adapton-consensus) checks it on report 92's merge
-sort, and `dune test` checks Fumola's own tests' event lists. Counters are pokes in history mode, as Fumola's are.
+and thunk bodies print: [adapton-consensus](https://github.com/Adapton/adapton-consensus) checks it on the standard's
+experiments, and `dune test` checks Fumola's own tests' event lists. Counters are pokes in history mode, as Fumola's are.
 
 ## The list-tree incremental isomorphism
 
@@ -89,8 +96,10 @@ again, each by a DCG: an edit to the list repairs the tree, and an edit to the t
 tree's own edits (`remove`, `replace`) find their place by descending from the root, and put exactly the cells that
 editing the list and building the tree again from scratch would hold, so a program can edit its input as a tree and
 still get back the list it stands for. The test checks both ways of editing against a build from scratch, after every
-edit (240 runs, up to 300 elements, K from 0 to 3). It is the merge sort's treeFromList preparation step in the standard (the experiments
-`listtree-list` and `listtree-tree`).
+edit (240 runs, up to 300 elements, K from 0 to 3). It is the merge sort's treeFromList preparation step in the
+standard (the experiments `listtree-list` and `listtree-tree`). The merge sort on the list tree (`sorted_stream`,
+`sort_tree`: each leaf's chunk sorted, each node's two sides merged lazily) is the standard's sort from version 4 on
+(`mergesort-tree` and `mergesort-list`): its edits go to the tree or the list, and neither walks the list.
 
 ## The merge sort
 
@@ -136,7 +145,7 @@ implementation and in the standard. It is a path of steps applied left to right:
 - `Pick [p; q]`: several projections at once, their parts as a tuple, printed `(p, q)`.
 
 In history mode, a projected edge's JSON carries `"projection": ".0"`. An edge without a projection writes nothing new,
-so every history that uses no projection is as it was. The standard does not have projections yet.
+so every history that uses no projection is as it was. The standard's `typecheck` experiment (version 2 on) uses projected gets.
 
 ## Hash tries
 
@@ -201,12 +210,16 @@ edited input, after the clock stops.
 
 ## Consensus
 
-CI's `consensus` job checks this library against the **standard**: the history that Fumola, adapton-rs and adapton-ml
-agreed on for the experiments in [adapton-consensus](https://github.com/Adapton/adapton-consensus), where no
-implementation is canonical. A change that alters the history fails the job, which names the first differing item; a
-new semantics is proposed there, as a pull request updating the standard, named in this repository's `consensus-ref`
-file (normally `main`) while the three implementations follow it. See its
-[WORKFLOW.md](https://github.com/Adapton/adapton-consensus/blob/main/WORKFLOW.md).
+CI's `consensus` job checks this library against the **standard**: what the members of
+[adapton-consensus](https://github.com/Adapton/adapton-consensus) agreed on for its experiments, where no implementation
+is canonical. From version 3 the standard has three parts, all read from one history: the history itself (every event,
+node version and edge), where each timed span begins and ends, and the engine's six counts within each span. It is at
+version 4. adapton-ml is one of the three **core** members, with adapton-rs and adapton-lean: a new version is adopted
+when all three reproduce it. Fumola and the newer ports are secondary members, which follow when they can.
+
+A change here that alters the history fails the job, which names the first differing item. A new semantics is proposed
+there, as a pull request updating the standard, named in this repository's `consensus-ref` file (normally `main`) while
+the core members follow it. See its [WORKFLOW.md](https://github.com/Adapton/adapton-consensus/blob/main/WORKFLOW.md).
 
 [`tools/agree.py`](tools/agree.py) still compares report 92's bench here with adapton-rs's, count for count, by hand:
 
@@ -214,8 +227,8 @@ file (normally `main`) while the three implementations follow it. See its
 python3 tools/agree.py --rust ../adapton-rs/target/release/report92 [--history]
 ```
 
-It printed timings beside the counts, for interest only. On one laptop, one run each, OCaml 5.2 without flambda ran
-about 1.5 to 3 times slower than Rust, both first runs and repairs.
+It prints timings beside the counts, for interest only. For measurements of this library beside adapton-rs, see
+[Hazel report 96](https://matthewhammer.org/hazel/reports/096/).
 
 ## Tests
 
