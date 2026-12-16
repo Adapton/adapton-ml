@@ -179,7 +179,8 @@ let demand_or_min ~min n k demand sticky_above round positions =
 
 (* Report 92's memory sweep (adapton-rs's `mem`): removals kept one after another, no scratch, each edit's time,
    the graph's nodes and resident memory after it; the live heap (after a full major collection, outside the clock)
-   after the first run and after the last edit. Every kept edit is checked against the sort of what remains. *)
+   after the first run and after the last edit, the bench's input alive at both. Every kept edit is checked against
+   the sort of what remains. *)
 let mem arm n k sticky_above round positions =
   let wall = now () in
   reset ();
@@ -244,6 +245,11 @@ let mem arm n k sticky_above round positions =
     end
   in
   let live1 = live () in
+  (* The bench's own input is kept alive to here, so that both samples count it. The edit loop is its last other use:
+     without this the first sample counted it and the last did not, which subtracted its words from the measured
+     growth (for [raw], 4n words while the chunks held copies of the input's pairs, n since they share them; for
+     [raw_vals], n). *)
+  ignore (Sys.opaque_identity (raw, raw_vals));
   let name =
     match arm with
     | "plain" -> "plain"
