@@ -101,6 +101,64 @@ standard (the experiments `listtree-list` and `listtree-tree`). The merge sort o
 `sort_tree`: each leaf's chunk sorted, each node's two sides merged lazily) is the standard's sort from version 4 on
 (`mergesort-tree` and `mergesort-list`): its edits go to the tree or the list, and neither walks the list.
 
+## Crossover plots
+
+For 32,768 values and 16 edits, full demand took **29.56 ms** with the graph
+and **145.45 ms** with repeated OCaml `Array.sort` (4.92×). The first 256 took
+5.92 ms. Full demand crossed over at the first edit at all four sizes.
+
+Each point includes the initial demand and all subsequent edits and demands.
+The dashed orange line sorts the whole input from scratch each time.
+Solid blue lines use the demanded computation graph (DCG). Lines connect
+measured medians. The vertical scale varies by panel.
+
+| 4,096 values | 8,192 values |
+|---|---|
+| ![4,096 values](bench/4096.svg) | ![8,192 values](bench/8192.svg) |
+| **16,384 values** | **32,768 values** |
+| ![16,384 values](bench/16384.svg) | ![32,768 values](bench/32768.svg) |
+
+The first three result columns give the earliest **measured edit count**
+at which the median DCG time beats a full sort and stays ahead at every
+later sample. Zero includes the initial build. A dash means no sustained
+crossover through edit 16. The last four columns are total milliseconds at edit 16.
+
+| Values | First 256 | First 10% | All | Sort ms | 256 ms | 10% ms | All ms |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4,096 | 0 | 0 | 1 | 13.10 | 1.54 | 1.56 | 3.64 |
+| 8,192 | 0 | 0 | 1 | 28.15 | 1.96 | 2.90 | 7.11 |
+| 16,384 | 0 | 0 | 1 | 72.58 | 3.48 | 7.44 | 16.54 |
+| 32,768 | 0 | 1 | 1 | 145.45 | 5.92 | 17.59 | 29.56 |
+
+<details>
+<summary>Workload, measurements and reproduction</summary>
+
+[The benchmark](bench/main.ml) uses a balanced tree of 256-value blocks.
+Each leaf sorts a copy of its block. Thunks merge up to the requested cap.
+The baseline concatenates the blocks and sorts a fresh array with `Array.sort Int.compare`.
+Only full demand asks both strategies for the same output. This fixed-block
+benchmark differs from the level-tree removal experiment in report 92.
+
+Inputs follow the Park–Miller recurrence (multiplier 48271). Edit i, starting
+at zero, replaces the first value in block (11 + 37i) modulo the block count
+with −i−1. Each checkpoint starts fresh in Timing mode. A major collection
+precedes each timed strategy. We retain outputs, then check every result
+against the corresponding fresh sort outside the timer. Prepared inputs
+and edits are excluded. Wall times use Unix.gettimeofday.
+
+The [runner](bench/run.py) rotates strategy order and shuffles checkpoints,
+discards one warm-up round and records seeds 11–15 in [samples.csv](bench/samples.csv).
+Measured on a shared Linux Xeon Platinum 8573C with 64-bit OCaml 5.3.0 and
+Dune 3.17.2. From the repository root, with Python 3.10 or newer, run
+
+```sh
+dune build --profile release bench/main.exe
+python3 bench/run.py _build/default/bench/main.exe
+python3 bench/plot.py
+```
+
+</details>
+
 ## The merge sort
 
 [`src/level_tree.ml`](src/level_tree.ml) is adapton-rs's `level_tree`, which is Fumola's `levelTree`, with the same
