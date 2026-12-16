@@ -632,6 +632,26 @@ let () =
         set_mode Performance
       done)
 
+(* a removed edge keeps nothing alive: a thunk put again with another argument leaves its old trace's edges in their
+   targets' readers (a slot with few readers is never compacted), and they must not hold the values they saw *)
+let big_len ((c : int array cell), (_ : int)) = Array.length (get c)
+
+let () =
+  test "performance mode: a removed edge does not keep the value it saw alive" (fun () ->
+      let history = history_mode () in
+      set_mode Performance;
+      let live () = Gc.full_major (); (Gc.stat ()).live_words in
+      let round i =
+        let c = cell (Symbol.text "big") (Array.make 10000 i) in
+        check "the thunk reads the array" (force (thunk (Symbol.text "bigLen") big_len (c, i)) = 10000)
+      in
+      round 0;
+      let before = live () in
+      for i = 1 to 7 do round i done;
+      let grown = live () - before in
+      if history then set_mode History else reset ();
+      check (Printf.sprintf "seven replaced arrays of 10,000 words: the live heap grew by %d words" grown) (grown < 20000))
+
 let () =
   if !failures > 0 then (
     Printf.printf "%d failed\n" !failures;
