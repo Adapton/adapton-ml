@@ -652,6 +652,52 @@ let () =
       if history then set_mode History else reset ();
       check (Printf.sprintf "seven replaced arrays of 10,000 words: the live heap grew by %d words" grown) (grown < 20000))
 
+(* Kept edits keep the sharing a first run has: after removals kept one after another, the graph is the one a sort of
+   the same final input from scratch builds, and should hold little more than it. Without care it holds the same
+   pairs and chunks twice: a leaf sorted again made new pairs for its whole chunk, and a thunk run again to an equal
+   result kept the new copy beside the old one its readers hold. *)
+let () =
+  test "performance mode: after kept removals the sort holds little more than a sort from scratch" (fun () ->
+      let history = history_mode () in
+      set_mode Performance;
+      let live () = Gc.full_major (); (Gc.stat ()).live_words in
+      let n = 6000 and k = 6 and edits = 40 in
+      let build raw =
+        reset ();
+        Lt.set_sticky_level (k + 8);
+        let chunks = Lt.chunk_input (Lt.sticky_input raw) k in
+        let head = within_space (sym "inputList") (fun () -> cell (sym "inputHead") (List.of_array chunks)) in
+        let sorted = within_space (sym "mergeSort") (fun () -> Lt.balanced_chunk_sort_by head k nat_le) in
+        let tree = thunk (sym "OutTree") out_body sorted in
+        (head, tree)
+      in
+      let raw = Array.map (fun (i, x) -> (Symbol.nat i, x)) (Random.generate_random_input 10 n) in
+      let head, tree = build raw in
+      let first = Lt.chunk_tree_vals (force tree) in
+      let rng = Stdlib.Random.State.make [| 11 |] in
+      let removed = Hashtbl.create 64 in
+      while Hashtbl.length removed < edits do
+        let p = 1 + Stdlib.Random.State.int rng (n - 1) in
+        if not (Hashtbl.mem removed p) then begin
+          Hashtbl.replace removed p ();
+          Lt.chunk_remove head (Lt.sticky_symbol (fst raw.(p)));
+          ignore (force tree)
+        end
+      done;
+      let kept = Lt.chunk_tree_vals (force tree) in
+      let after = live () in
+      let rest = Array.of_list (Stdlib.List.filteri (fun i _ -> not (Hashtbl.mem removed i)) (Array.to_list raw)) in
+      let _, tree2 = build rest in
+      let scratch_vals = Lt.chunk_tree_vals (force tree2) in
+      let scratch = live () in
+      ignore (Sys.opaque_identity (raw, rest, first, kept, scratch_vals, removed));
+      Lt.clear_sticky_level ();
+      if history then set_mode History else reset ();
+      check "the kept sort is the sort from scratch" (kept = scratch_vals && Array.length kept = n - edits);
+      check
+        (Printf.sprintf "%d elements, %d kept removals: %d live words against %d from scratch (%d more)" n edits after scratch (after - scratch))
+        (Sys.getenv_opt "SHOW" = None && float (after - scratch) < 0.10 *. float scratch))
+
 let () =
   if !failures > 0 then (
     Printf.printf "%d failed\n" !failures;
