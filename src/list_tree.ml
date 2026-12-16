@@ -77,8 +77,8 @@ let from_list k (head : 'x List.t cell) : 'x tree option =
 
 (* The output is the merge sort's with an append where it merges: Level_tree.reduce_up over the input tree, each leaf
    one cell of a chunk stream (Level_tree.chunk_cell), each node its left stream lazily appended to its right one, then
-   Level_tree.chunk_stream_tree over the stream. So the treeFromList preparation step exercises the merge sort's whole shape, its merges
-   aside. *)
+   Level_tree.chunk_stream_tree over the stream. So the treeFromList preparation step exercises the merge sort's whole
+   shape, its merges aside. *)
 
 (* the end of every stream: the thunk [(nilChunks)], which the program makes once, outside any space ([make_nil]) *)
 let nil_name = Symbol.text "(nilChunks)"
