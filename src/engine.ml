@@ -429,17 +429,26 @@ let log_node (s : slot) ver =
 
 let resolve name = match !e.space with None -> name | Some space -> Symbol.call space name
 
+(* what a removed edge's action becomes. A removed edge stays in its target's readers until they are compacted
+   (and a slot with few readers never is): were it to keep its action, it would keep alive the value it saw or the
+   node it put, a thunk's old argument, result and trace with it, though nothing reads a removed edge's action. *)
+let gone = Forcing []
+
 (* an edge out of the live graph (its target's readers too, lazily); a RemoveEdge event *)
 let remove_edge (x : edge) =
   if x.live then begin
     x.live <- false;
+    x.action <- gone;
     !g.edges <- !g.edges - 1;
     let t = x.target in
     t.dead <- t.dead + 1;
     if t.dead > 8 && 2 * t.dead > t.nreaders then readers_compact t;
     ev (History.Remove_edge x.id)
   end
-  else if x.hist == pending_hist then x.hist <- no_hist
+  else if x.hist == pending_hist then begin
+    x.hist <- no_hist;
+    x.action <- gone
+  end
 
 (* (performance mode) a live edge of a thunk about to re-evaluate made pending: out of the graph, but kept where it is
    in its target's readers *)
@@ -452,7 +461,14 @@ let pend (x : edge) =
   end
 
 (* the edges still pending at the end of an evaluation, removed *)
-let unpend (old : edge array) = Array.iter (fun (x : edge) -> if x.hist == pending_hist then x.hist <- no_hist) old
+let unpend (old : edge array) =
+  Array.iter
+    (fun (x : edge) ->
+      if x.hist == pending_hist then begin
+        x.hist <- no_hist;
+        x.action <- gone
+      end)
+    old
 
 (* (performance mode) a pending edge of the running frame, taken up again by a new access to the same target: the
    next one, or the one after it (one access dropped) *)
