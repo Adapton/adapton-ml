@@ -268,11 +268,18 @@ edited input, after the clock stops.
 
 ## Consensus
 
+[Standard v6](https://github.com/Adapton/adapton-consensus/pull/25) checks the eight manifest histories,
+including two rename cases and a scope edit that changes the target of a use without changing its type.
+The [general chunking suite](https://github.com/Adapton/adapton-consensus/blob/main/standard/general-chunking.md)
+adds 155 bounded histories and 4,499 demands. Each output must agree with a fresh checker. The suite compares
+normalized graph histories including edge status. Timing and crossover positions are experimental results.
+
 CI's `consensus` job checks this library against the **standard**: what the members of
 [adapton-consensus](https://github.com/Adapton/adapton-consensus) agreed on for its experiments, where no implementation
 is canonical. From version 3 the standard has three parts, all read from one history: the history itself (every event,
-node version and edge), where each timed span begins and ends, and the engine's six counts within each span. It is at
-version 4. adapton-ml is one of the three **core** members, with adapton-rs and adapton-lean: a new version is adopted
+node version and edge), where each timed span begins and ends, and the engine's six counts within each span.
+
+adapton-ml is one of the three **core** members, with adapton-rs and adapton-lean: a new version is adopted
 when all three reproduce it. Fumola and the newer ports are secondary members, which follow when they can.
 
 A change here that alters the history fails the job, which names the first differing item. A new semantics is proposed
