@@ -8,10 +8,18 @@ let join (left, right, cap) =
   let b = force right in
   let na = Array.length a and nb = Array.length b in
   let i = ref 0 and j = ref 0 in
-  Array.init (min cap (na + nb)) (fun _ ->
-    if !j = nb || (!i < na && a.(!i) <= b.(!j)) then
-      (incr i; a.(!i - 1))
-    else (incr j; b.(!j - 1)))
+  let n = min cap (na + nb) in
+  let out = Array.make n 0 in
+  while !i + !j < n && !i < na && !j < nb do
+    let k = !i + !j in
+    if a.(!i) <= b.(!j) then (out.(k) <- a.(!i); incr i)
+    else (out.(k) <- b.(!j); incr j)
+  done;
+  let k = !i + !j in
+  if k < n then
+    (if !i = na then Array.blit b !j out k (n-k)
+     else Array.blit a !i out k (n-k));
+  out
 
 let observe edits update demand =
   Array.init (1 + Array.length edits) (fun i ->
