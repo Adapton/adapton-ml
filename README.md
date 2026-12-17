@@ -103,6 +103,13 @@ standard (the experiments `listtree-list` and `listtree-tree`). The merge sort o
 
 ## Crossover plots
 
+The plots and table below use the [original benchmark](https://github.com/Adapton/adapton-ml/blob/379629292df81f3fa8c90b921b6a9fd0cb2adb87/bench/main.ml).
+The current benchmark fills a preallocated array and copies the remaining run with
+`Array.blit`. In [Report 013](https://adapton.github.io/adapton-reports/013/#verification),
+it won all 48 repeat comparisons at edit 16. All 60 paired DCG histories matched.
+Choose OCaml in the [explorer](https://adapton.github.io/adapton-reports/013/#cumulative)
+to compare the two versions.
+
 For 32,768 values and 16 edits, full demand took **29.56 ms** with the graph
 and **145.45 ms** with repeated OCaml `Array.sort` (4.92×). The first 256 took
 5.92 ms. Full demand crossed over at the first edit at all four sizes.
