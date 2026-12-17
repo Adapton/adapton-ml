@@ -85,6 +85,9 @@ and thunk_node = {
   body : body;
   space : Symbol.t option;
   mutable result : value option;
+  mutable before : value option;
+      (** the result of the thunk this one replaced under its name, until this one is evaluated: an equal new result
+          gives way to it (physically), so that what still holds the old one shares it *)
   mutable result_meta : int;  (** (history) the meta-time the result was made at *)
   mutable trace : edge array;
 }
@@ -649,6 +652,7 @@ let put_node ?(poke = false) id node =
         let same = alloc_same old node in
         if (not same) && en.history_on then check_double_use s node;
         (if (not same) && not en.history_on then match old with N_thunk t -> Array.iter remove_edge t.trace | N_cell _ | N_none -> ());
+        (if not same then match (old, node) with N_thunk { result = Some r; _ }, N_thunk n -> n.before <- Some r | _ -> ());
         (true, same)
   in
   if log_on then
@@ -737,7 +741,7 @@ let get (c : 'a cell) : 'a = get_at c Proj.none
 let thunk (name : Symbol.t) (f : 'a -> 'b) (arg : 'a) : 'b thunk =
   let id = resolve name in
   let body = { f = Obj.repr f; arg = Obj.repr arg } in
-  put_node id (N_thunk { body; space = !e.space; result = None; result_meta = 0; trace = [||] });
+  put_node id (N_thunk { body; space = !e.space; result = None; before = None; result_meta = 0; trace = [||] });
   if !counting then st.puts <- st.puts + 1;
   { thunk_name = id }
 
@@ -821,7 +825,20 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
             match edge.target.node with
             | N_thunk tt ->
                 let v = force_slot ~repairing:edge edge.target tt in
-                (match p with [] -> same_value v seen | _ -> ( match Proj.apply p v with Some x -> same_value x seen | None -> false))
+                (match p with
+                 | [] ->
+                     same_value v seen
+                     && begin
+                          (* The thunk ran again and made a result equal to the one this edge saw, in new memory. This
+                             edge's source is not run again, so it goes on holding the one it saw: the thunk and the
+                             edge take that one back, and the new copy is let go, not kept beside it. *)
+                          if v != seen then begin
+                            (match edge.target.node with N_thunk t2 -> t2.result <- Some seen | _ -> ());
+                            edge.action <- Forced (seen, p)
+                          end;
+                          true
+                        end
+                 | _ -> ( match Proj.apply p v with Some x -> same_value x seen | None -> false))
                 && not (thunk_dirty edge.target)
             | _ -> false)
         | Forcing _ -> false
@@ -890,6 +907,14 @@ and evaluate (s : slot) (demand : edge) : value =
           unpend f.old
       | [] -> ());
       raise ex
+  in
+  (* (a result equal to the one of the thunk this one replaced: that one, not a second copy of it) *)
+  let v =
+    match t.before with
+    | Some o ->
+        t.before <- None;
+        if o != v && same_value o v then o else v
+    | None -> v
   in
   !e.meta <- !e.meta + 1;
   let m = !e.meta in

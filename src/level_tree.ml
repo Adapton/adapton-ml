@@ -205,14 +205,59 @@ let sort_by_le le (a : ('x * Symbol.t) array) =
   in
   sort (Array.copy a) a 0 (Array.length a)
 
+(* A leaf's sort run again keeps the pairs of its previous result. Without this, a chunk with one element removed is
+   sorted into all new pairs, while the merges above, re-run only where their output changes, go on holding the old
+   ones: the same elements twice, for as long as both are held. [keyed] is the new sorted chunk and [old] the previous
+   one: each new pair that the old chunk has (the same symbol and physically the same element), at the place the walk
+   has reached or within [reuse_window] after it, is replaced by the old pair. Both are sorted by the same order, so
+   the walk finds every pair kept when a few elements were removed or added; where it does not, the new pair stays:
+   the result is equal either way. If nothing differs at all, the old array itself. *)
+let reuse_window = 4
+
+let reuse_pairs (old : ('x * Symbol.t) array) (keyed : ('x * Symbol.t) array) =
+  let n = Array.length keyed and m = Array.length old in
+  let j = ref 0 and kept = ref 0 in
+  for i = 0 to n - 1 do
+    let x, s = Array.unsafe_get keyed i in
+    let rec find d =
+      if d < reuse_window && !j + d < m then begin
+        let ((y, t) as o) = Array.unsafe_get old (!j + d) in
+        if y == x && Symbol.equal t s then begin
+          Array.unsafe_set keyed i o;
+          if d = 0 then incr kept;
+          j := !j + d + 1
+        end
+        else find (d + 1)
+      end
+    in
+    find 0
+  done;
+  if n = m && !kept = n then old else keyed
+
+(* the previous result of the leaf about to be put again, for [leaf_sort] if it runs (it is not in the thunk's
+   argument: the argument decides whether the put matches, and must not change) *)
+let leaf_before : Obj.t option ref = ref None
+
 let leaf_sort (name, (elems : 'x in_chunk), nil, le) =
   Counters.add "chunkElements" (Array.length elems);
   Counters.inc "chunks";
   let keyed = Array.map (fun (s, x) -> (x, s)) elems in
   sort_by_le le keyed;
-  Some { chunk = keyed; name; next = nil }
+  let chunk =
+    match !leaf_before with
+    | Some old -> ( match (Obj.obj old : 'x chunk_list) with Some c -> reuse_pairs c.chunk keyed | None -> keyed)
+    | None -> keyed
+  in
+  Some { chunk; name; next = nil }
 
-let leaf_sorted_by name elems nil le = memo (Symbol.call (Symbol.text "chunkSort") name) leaf_sort (name, elems, nil, le)
+let leaf_sorted_by name elems nil le =
+  let id = Symbol.call (Symbol.text "chunkSort") name in
+  (* (a peek: no edge, no event, no meta-time) *)
+  let full = match here () with None -> id | Some space -> Symbol.call space id in
+  leaf_before := Option.map Obj.repr (peek_thunk (thunk_at full : 'x chunk_list thunk));
+  let r = memo id leaf_sort (name, elems, nil, le) in
+  leaf_before := None;
+  r
 
 (* the [len] elements of [rev], the last first, as an array in order *)
 let array_of_rev len rev =
