@@ -225,6 +225,30 @@ assert (Hash_trie.find m1 (Symbol.text "x") = Some 1);
 assert (Hash_trie.size m1 = 1)
 ```
 
+### Choosing branch width
+
+`Hash_trie.Wide` offers the same map operations with a layout chosen at construction.
+
+```ocaml
+let module W = Hash_trie.Wide in
+let m = W.empty ~name:(Symbol.text "env") ~depth:9 ~layout:(W.Fixed 3) in
+let m' = W.add m ~name:(Symbol.text "env-x") (Symbol.text "x") 7 in
+assert (W.size m' = 1 && W.find m' (Symbol.text "x") = Some 7)
+```
+
+`Fixed w` consumes 1–8 bits per branch, clipped at the last digit. Three bits select eight children.
+`Program n` chooses a width from the initial program size. `Local keys` chooses it at each prefix from
+the number of distinct supplied symbols. Both use the smallest width w with n ≤ 8^w, capped at 6.
+The plan remains fixed across edits. Use separate namespaces for separate layouts. Treat published arrays
+as immutable. Wider branches shorten paths and copy more slots per write.
+
+The wide map keeps cardinality at the root and leaves. The binary API also offers `Hash_trie.add_root`
+for update chains that need only the whole map’s size. Both preserve lookup and size semantics.
+Internal counts and DCG histories can change. The default binary API retains its original behavior.
+See [Report 017](https://adapton.github.io/adapton-reports/017/#continuum) for the tradeoffs.
+
+### Binary representation
+
 The structure is William Pugh and Tim Teitelbaum's hash trie (["Incremental computation via function
 caching"](https://doi.org/10.1145/75277.75305), POPL 1989, pp. 315–328, section 6). Each bit of a key's hash says left
 or right, so a trie's shape depends on its keys alone, not on the order they were added in. The Motoko base library's
@@ -242,8 +266,8 @@ that a small edit to a program makes a small change to its maps:
   read only by gets, never by peeking, which would leave a dependency unrecorded.
 - **Sizes are kept in the nodes.** Every node carries its subtree's number of keys, first, as a level tree keeps aux
   data: `size m` is one projected get of the root's count, in constant time, and a reader of the size is signaled only
-  when the count changes, not when a value does. A new version's nodes on its key's path are made anew anyway, so the
-  counts cost nothing extra.
+  when the count changes, not when a value does. A rename can change intermediate counts even when the total is
+  unchanged. Writers that read whole branches may then replay. Use `add_root` to avoid publishing intermediate counts.
 - **The depth is fixed, and no path is ever shortened.** `depth_for` chooses the depth from the expected number of keys
   and keeps it while the average load per leaf stays between half a key and eight. Trie.mo instead splits a leaf past
   eight keys, which moves keys and renames paths across small edits. Removing and filtering leave every path in place.
@@ -275,10 +299,10 @@ edited input, after the clock stops.
 
 ## Consensus
 
-[Standard v6](https://github.com/Adapton/adapton-consensus/pull/25) checks the eight manifest histories,
+[Standard v7](https://github.com/Adapton/adapton-consensus/pull/43) checks the eight manifest histories,
 including two rename cases and a scope edit that changes the target of a use without changing its type.
 The [general chunking suite](https://github.com/Adapton/adapton-consensus/blob/main/standard/general-chunking.md)
-adds 155 bounded histories and 4,499 demands. Each output must agree with a fresh checker. The suite compares
+adds 167 bounded histories and 4,831 demands, including 12 n-ary trie histories. Each output must agree with a fresh checker. The suite compares
 normalized graph histories including edge status. Timing and crossover positions are experimental results.
 
 CI's `consensus` job checks this library against the **standard**: what the members of
