@@ -342,3 +342,7 @@ With the allocation edges' marking turned off, three of these fail.
 ## License
 
 Apache-2.0, as Fumola and adapton-rs.
+
+## Work toward v8
+
+[Loop.reduce and open quadtree questions](V8.md) describes the OCaml prototype and the decisions still needed for consensus.
