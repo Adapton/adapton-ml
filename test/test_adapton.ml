@@ -653,6 +653,24 @@ let () =
       check (Printf.sprintf "seven replaced arrays of 10,000 words: the live heap grew by %d words" grown) (grown < 20000))
 
 let () =
+  test "a quiet sibling has a bounded reader list" (fun () ->
+      set_mode Performance;
+      let x = cell (sym "x") 0 and y = cell (sym "y") 0 in
+      let total = thunk (sym "sum") add (x, y) in
+      let root = thunk (sym "root") twice total in
+      check "initial demand" (force root = 0);
+      for i = 1 to 100 do
+        put x (i mod 2);
+        check "repair" (force root = 2 * (i mod 2));
+        check "only internal edges" (graph_size () = (4, 3));
+        (* Compaction allows a small number of inactive slots. *)
+        ST.iter (fun (s : slot) -> check "bounded readers" (s.nreaders <= 10)) !g.slots
+      done;
+      put y 7;
+      check "quiet sibling still signals" (force root = 14);
+      set_mode env_mode)
+
+let () =
   if !failures > 0 then (
     Printf.printf "%d failed\n" !failures;
     exit 1)
