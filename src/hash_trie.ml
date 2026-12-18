@@ -93,7 +93,7 @@ let rec update k op = function
 (* the version [name]'s cell at [path] on [k]'s path, from [old], the previous version's cell there, and the change in
    the number of keys below it (1, 0 or -1); a put of contents equal to what the cell holds already changes nothing and
    signals nothing *)
-let rec version_node name path k op (old : 'v node cell) : 'v node cell * int =
+let rec version_node_with_counts full name path k op (old : 'v node cell) : 'v node cell * int =
   let contents, delta =
     match get old with
     | Leaf (n, kvs) ->
@@ -103,10 +103,18 @@ let rec version_node name path k op (old : 'v node cell) : 'v node cell * int =
     | Branch (n, l, r) ->
         let b = bit k (String.length path - 1) in
         let path' = path ^ if b = 0 then "0" else "1" in
-        let child, d = version_node name path' k op (if b = 0 then l else r) in
-        ((if b = 0 then Branch (n + d, child, r) else Branch (n + d, l, child)), d)
+        let child, d = version_node_with_counts full name path' k op (if b = 0 then l else r) in
+        let count = if full || path = "/" then n + d else 0 in
+        ((if b = 0 then Branch (count, child, r) else Branch (count, l, child)), d)
   in
   (cell (node_name name path) contents, delta)
+
+let version_node name = version_node_with_counts true name
+
+(** Use throughout a binary update chain to retain counts only at the root
+    and leaves of newly written paths. Do not inspect internal counts. *)
+let add_root m ~name k v =
+  { m with name; root = fst (version_node_with_counts false name "/" k (Set v) m.root) }
 
 let change m ~name k op = { m with name; root = fst (version_node name "/" k op m.root) }
 
@@ -158,3 +166,135 @@ let filter (m : 'v t) ~name (keep : Symbol.t -> 'v -> bool) : 'v t =
     (cell (node_name name path) contents, n)
   in
   { m with name; root = fst (go m.root "/") }
+
+(** Configurable branches with counts at the root and leaves. Choose a layout
+    once per map family. Reusing a namespace with a different layout requires
+    resetting the graph. The unqualified binary API above remains unchanged. *)
+module Wide = struct
+  type layout = Fixed of int | Program of int | Local of Symbol.t array
+  type 'v node =
+    | Branch of int * int * 'v node cell array
+    | Leaf of int * (Symbol.t * 'v) list
+  type 'v t = { name : Symbol.t; depth : int; root : 'v node cell }
+
+  let width population =
+    let rec grow w =
+      if w = 6 || population <= 1 lsl (3 * w) then w else grow (w + 1)
+    in
+    grow 1
+
+  let digit key d w = (Symbol.hash key lsr d) land ((1 lsl w) - 1)
+
+  (* Array order follows the numeric digit. Paths always spell low bits first. *)
+  let suffix i w =
+    String.init w (fun j -> if i land (1 lsl j) = 0 then '0' else '1')
+
+  let plan depth = function
+    | Fixed w ->
+        if w < 1 || w > 8 then invalid_arg "Wide.Fixed: expected 1..8 bits";
+        fun _ _ -> w
+    | Program n ->
+        if n < 0 then invalid_arg "Wide.Program: negative population";
+        let w = width n in
+        fun _ _ -> w
+    | Local keys ->
+        let hist = Array.init (depth + 1) (fun d -> Array.make (1 lsl d) 0) in
+        let seen = Hashtbl.create (Array.length keys) in
+        Array.iter (fun key ->
+          if not (Hashtbl.mem seen key) then (
+            Hashtbl.add seen key ();
+            let i = digit key 0 depth in
+            hist.(depth).(i) <- hist.(depth).(i) + 1)) keys;
+        for d = depth - 1 downto 0 do
+          Array.iteri (fun i _ ->
+            hist.(d).(i) <- hist.(d+1).(i) + hist.(d+1).(i + (1 lsl d))) hist.(d)
+        done;
+        fun d i -> width hist.(d).(i)
+
+  let empty ~name ~depth ~layout =
+    if depth < 0 || depth > 30 then invalid_arg "Wide.empty: depth";
+    let choose = plan depth layout in
+    let rec build path d code =
+      let value =
+        if d = depth then Leaf (0, [])
+        else
+          let w = min (depth - d) (choose d code) in
+          Branch (0, w, Array.init (1 lsl w) (fun i ->
+            build (path ^ suffix i w) (d+w) (code lor (i lsl d))))
+      in
+      cell (node_name name path) value
+    in
+    { name; depth; root = build "/" 0 0 }
+
+  let size m : int = get_at m.root [Proj.Field 0]
+
+  let find (m : 'v t) key : 'v option =
+    let rec lookup node d =
+      if d = m.depth then (get_at node [Proj.Field 1; Proj.key key] : 'v option)
+      else
+        let w : int = get_at node [Proj.Field 1] in
+        let i = digit key d w in
+        lookup (get_at node [Proj.Field 2; Proj.Index i] : 'v node cell) (d+w)
+    in
+    lookup m.root 0
+
+  let change m ~name key op =
+    let rec go path d node =
+      let value, delta = match get node with
+        | Leaf (n, pairs) ->
+            let pairs = update key op pairs in
+            let count = Stdlib.List.length pairs in
+            Leaf (count, pairs), count - n
+        | Branch (n, w, children) ->
+            let i = digit key d w in
+            let child, delta = go (path ^ suffix i w) (d+w) children.(i) in
+            let copy = Array.copy children in
+            copy.(i) <- child;
+            Branch ((if d = 0 then n + delta else 0), w, copy), delta
+      in
+      cell (node_name name path) value, delta
+    in
+    { m with name; root = fst (go "/" 0 m.root) }
+
+  let add m ~name key v = change m ~name key (Set v)
+  let remove m ~name key = change m ~name key Remove
+
+  (* Traverse in the same low-bit-first lexical order as binary bindings. *)
+  let reverse_bits w i =
+    let rec loop n acc =
+      if n = w then acc else loop (n+1) ((acc lsl 1) lor ((i lsr n) land 1))
+    in loop 0 0
+
+  let bindings m =
+    let rec go node acc = match get node with
+      | Leaf (_, pairs) -> pairs :: acc
+      | Branch (_, w, children) ->
+          let out = ref acc in
+          for j = Array.length children - 1 downto 0 do
+            out := go children.(reverse_bits w j) !out
+          done;
+          !out
+    in Stdlib.List.concat (go m.root [])
+
+  let filter m ~name keep =
+    let rec go path node =
+      let value, total = match get node with
+        | Leaf (_, pairs) ->
+            let kept = Stdlib.List.filter (fun (k,v) -> keep k v) pairs in
+            let n = Stdlib.List.length kept in
+            Leaf (n, kept), n
+        | Branch (_, w, children) ->
+            let total = ref 0 in
+            let copy = Array.copy children in
+            for j = 0 to Array.length children - 1 do
+              let i = reverse_bits w j in
+              let child,n = go (path ^ suffix i w) children.(i) in
+              copy.(i) <- child;
+              total := !total + n
+            done;
+            Branch ((if path = "/" then !total else 0), w, copy), !total
+      in
+      cell (node_name name path) value, total
+    in
+    { m with name; root = fst (go "/" m.root) }
+end

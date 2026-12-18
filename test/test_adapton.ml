@@ -652,6 +652,51 @@ let () =
       if history then set_mode History else reset ();
       check (Printf.sprintf "seven replaced arrays of 10,000 words: the live heap grew by %d words" grown) (grown < 20000))
 
+module W = H.Wide
+
+let () =
+  test "wide hash tries preserve versions, order, size, misses and filters" (fun () ->
+    let keys = Array.init 48 key in
+    Stdlib.List.iter (fun layout ->
+      Stdlib.List.iter (fun depth ->
+        reset ();
+        let a = ref (W.empty ~name:(sym "wide") ~layout ~depth) in
+        let b = ref (H.empty ~name:(sym "binary") ~depth) in
+        let original = !a in
+        for i = 0 to 79 do
+          let k = keys.(i mod 48) in
+          let w = Symbol.call (sym "w") (key i) in
+          let v = Symbol.call (sym "b") (key i) in
+          if i > 47 && i mod 3 = 0 then (
+            a := W.remove !a ~name:w k;
+            b := H.remove !b ~name:v k)
+          else (
+            a := W.add !a ~name:w k i;
+            b := H.add_root !b ~name:v k i)
+        done;
+        let kept _ i = i mod 2 = 0 in
+        let f = W.filter !a ~name:(sym "kept") kept in
+        let matches = H.bindings !b in
+        check "all bindings" (W.bindings !a = matches && W.size !a = H.size !b);
+        check "original" (W.size original = 0 && W.bindings original = []);
+        check "filtered" (W.bindings f = Stdlib.List.filter (fun (k,v) -> kept k v) matches);
+        check "cardinality" (W.size f = Stdlib.List.length (W.bindings f));
+        Array.iter (fun k -> check "lookup" (W.find !a k = H.find !b k)) keys;
+        check "missing" (W.find !a (key 99) = None))
+        [0; 2; 7])
+      [W.Fixed 1; W.Fixed 3; W.Fixed 6; W.Fixed 8; W.Program 5000; W.Local keys]);
+  test "projected reads repair across add, replace and removal under a stable name" (fun () ->
+    reset ();
+    let layout = W.Local (Array.init 50 key) in
+    let empty = W.empty ~name:(sym "wide") ~layout ~depth:7 in
+    let name = sym "publish" in
+    let read m = W.find m (key 1), W.size m in
+    let demand m = memo (sym "read") read m in
+    check "other" (demand (W.add empty ~name (key 0) 3) = (None,1));
+    check "found" (demand (W.add empty ~name (key 1) 4) = (Some 4,1));
+    check "replaced" (demand (W.add empty ~name (key 1) 5) = (Some 5,1));
+    check "removed" (demand (W.remove empty ~name (key 1)) = (None,0)))
+
 let () =
   if !failures > 0 then (
     Printf.printf "%d failed\n" !failures;

@@ -225,6 +225,30 @@ assert (Hash_trie.find m1 (Symbol.text "x") = Some 1);
 assert (Hash_trie.size m1 = 1)
 ```
 
+### Choosing branch width
+
+`Hash_trie.Wide` offers the same map operations with a layout chosen at construction.
+
+```ocaml
+let module W = Hash_trie.Wide in
+let m = W.empty ~name:(Symbol.text "env") ~depth:9 ~layout:(W.Fixed 3) in
+let m' = W.add m ~name:(Symbol.text "env-x") (Symbol.text "x") 7 in
+assert (W.size m' = 1 && W.find m' (Symbol.text "x") = Some 7)
+```
+
+`Fixed w` consumes 1–8 bits per branch, clipped at the last digit. Three bits select eight children.
+`Program n` chooses a width from the initial program size. `Local keys` chooses it at each prefix from
+the number of distinct supplied symbols. Both use the smallest width w with n ≤ 8^w, capped at 6.
+The plan remains fixed across edits. Use separate namespaces for separate layouts. Treat published arrays
+as immutable. Wider branches shorten paths and copy more slots per write.
+
+The wide map keeps cardinality at the root and leaves. The binary API also offers `Hash_trie.add_root`
+for update chains that need only the whole map’s size. Both preserve lookup and size semantics.
+Internal counts and DCG histories can change. The default binary API retains its original behavior.
+See [Report 017](https://adapton.github.io/adapton-reports/017/#continuum) for the tradeoffs.
+
+### Binary representation
+
 The structure is William Pugh and Tim Teitelbaum's hash trie (["Incremental computation via function
 caching"](https://doi.org/10.1145/75277.75305), POPL 1989, pp. 315–328, section 6). Each bit of a key's hash says left
 or right, so a trie's shape depends on its keys alone, not on the order they were added in. The Motoko base library's
