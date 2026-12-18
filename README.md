@@ -266,8 +266,8 @@ that a small edit to a program makes a small change to its maps:
   read only by gets, never by peeking, which would leave a dependency unrecorded.
 - **Sizes are kept in the nodes.** Every node carries its subtree's number of keys, first, as a level tree keeps aux
   data: `size m` is one projected get of the root's count, in constant time, and a reader of the size is signaled only
-  when the count changes, not when a value does. A new version's nodes on its key's path are made anew anyway, so the
-  counts cost nothing extra.
+  when the count changes, not when a value does. A rename can change intermediate counts even when the total is
+  unchanged. Writers that read whole branches may then replay. Use `add_root` to avoid publishing intermediate counts.
 - **The depth is fixed, and no path is ever shortened.** `depth_for` chooses the depth from the expected number of keys
   and keeps it while the average load per leaf stays between half a key and eight. Trie.mo instead splits a leaf past
   eight keys, which moves keys and renames paths across small edits. Removing and filtering leave every path in place.
@@ -299,10 +299,10 @@ edited input, after the clock stops.
 
 ## Consensus
 
-[Standard v6](https://github.com/Adapton/adapton-consensus/pull/25) checks the eight manifest histories,
+[Standard v7](https://github.com/Adapton/adapton-consensus/pull/43) checks the eight manifest histories,
 including two rename cases and a scope edit that changes the target of a use without changing its type.
 The [general chunking suite](https://github.com/Adapton/adapton-consensus/blob/main/standard/general-chunking.md)
-adds 155 bounded histories and 4,499 demands. Each output must agree with a fresh checker. The suite compares
+adds 167 bounded histories and 4,831 demands, including 12 n-ary trie histories. Each output must agree with a fresh checker. The suite compares
 normalized graph histories including edge status. Timing and crossover positions are experimental results.
 
 CI's `consensus` job checks this library against the **standard**: what the members of

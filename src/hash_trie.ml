@@ -34,8 +34,8 @@ open Engine
 
 (* Every node carries its subtree's number of keys, first, so that [Proj.Field 0] is the size of a branch and of a leaf
    alike: [size] reads it from the root in one projected get, and a lookup's projected gets (a child's handle, a leaf's
-   value under a key) do not see it change. The sizes are aux data, as a level tree's are: a new version's nodes on its
-   key's path are made anew anyway, so keeping them costs nothing extra. *)
+   value under a key) do not see it change. Writers read whole branches. A rename can therefore trigger
+   repair solely through changed counts. [add_root] suppresses intermediate counts on rewritten paths. *)
 type 'v node =
   | Branch of int * 'v node cell * 'v node cell  (** the keys below; the subtrees for bit 0 and bit 1, by handle *)
   | Leaf of int * (Symbol.t * 'v) Stdlib.List.t
