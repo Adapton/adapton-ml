@@ -698,6 +698,62 @@ let () =
     check "removed" (demand (W.remove empty ~name (key 1)) = (None,0)))
 
 let () =
+  test "Loop.reduce orders inputs and repairs only affected paths" (fun () ->
+    reset ();
+    let leaves = ref 0 and merges = ref 0 in
+    let leaf c = incr leaves; String.lowercase_ascii (get c) in
+    let combine l r = incr merges; l ^ r in
+    let cells = Array.init 5 (fun i -> cell (Symbol.nat i) (String.make 1 (Char.chr (97+i)))) in
+    let items = Array.mapi (fun i c -> Symbol.nat i, c) cells in
+    let plan = Loop.reduce ~name:(sym "ordered") ~empty:"empty" ~leaf ~combine items in
+    let expect value l m =
+      check "ordered result" (Loop.run plan = value);
+      check "leaf count" (!leaves = l);
+      check "merge count" (!merges = m);
+      leaves := 0; merges := 0
+    in
+    check "lazy" (!leaves = 0 && !merges = 0);
+    expect "abcde" 5 4;
+    expect "abcde" 0 0;
+    put cells.(0) "x"; expect "xbcde" 1 2;
+    put cells.(0) "X"; expect "xbcde" 1 0;
+    put cells.(2) "z"; expect "xbzde" 1 2;
+    put cells.(4) "y"; expect "xbzdy" 1 3;
+    put cells.(0) "a"; put cells.(4) "e"; expect "abzde" 2 4);
+  test "Loop.reduce handles empty and singleton inputs and rejects duplicate names" (fun () ->
+    reset ();
+    let plan name items =
+      Loop.reduce ~name:(sym name) ~empty:42 ~leaf:succ ~combine:(+) items
+    in
+    check "empty" (Loop.run (plan "zero" [||]) = 42);
+    check "one" (Loop.run (plan "one" [|sym "x", 2|]) = 3);
+    check "duplicate" (match plan "bad" [|sym "x", 2; sym "x", 4|] with
+      | exception Invalid_argument _ -> true
+      | _ -> false))
+
+let () =
+  test "Loop.reduce and Level_tree.reduce_up agree but cache different units" (fun () ->
+    reset ();
+    let x = cell (sym "input-x") "a" and y = cell (sym "input-y") "b" in
+    let count_loop = ref 0 and count_tree = ref 0 in
+    let leaf calls c = incr calls; get c in
+    let plan = Loop.reduce ~name:(sym "comparison") ~empty:""
+        ~leaf:(leaf count_loop) ~combine:(^) [|sym "x", x; sym "y", y|] in
+    let symbol = sym "gap" in
+    let left = Lt.leaf_of (sym "left") x and right = Lt.leaf_of (sym "right") y in
+    let input = Lt.Binary {symbol; level=Symbol.level symbol; left; right} in
+    let element _ c = leaf count_tree c and join _ l r = l ^ r in
+    let expect result l t =
+      check "loop" (Loop.run plan = result);
+      check "level tree" (Lt.reduce_up input "" element join = result);
+      check "leaf visits" (!count_loop = l && !count_tree = t);
+      count_loop := 0; count_tree := 0
+    in
+    expect "ab" 2 2;
+    expect "ab" 0 0;
+    put x "z"; expect "zb" 1 2)
+
+let () =
   if !failures > 0 then (
     Printf.printf "%d failed\n" !failures;
     exit 1)
