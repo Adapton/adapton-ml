@@ -1,3 +1,9 @@
 (test
  (name test_adapton)
+ (modules test_adapton)
  (libraries adapton str unix))
+
+(test
+ (name test_compare)
+ (modules test_compare)
+ (libraries adapton))

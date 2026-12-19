@@ -748,6 +748,14 @@ let get_at (c : 'a cell) (p : Proj.t) : 'b =
 (** [get c]: read a cell (Fumola: [@c]), recording the read as an edge of the current thunk (or of the top level). *)
 let get (c : 'a cell) : 'a = get_at c Proj.none
 
+(** Single-cell integer predicates. The bound is a captured value. Read any
+    changing input used to compute it inside the same thunk. The Get edge
+    stores a Boolean, checked by Proj.apply at signal and repair time. *)
+let get_lt (c : int cell) bound : bool = get_at c [ Proj.Test_int (Proj.Lt, bound) ]
+let get_gt (c : int cell) bound : bool = get_at c [ Proj.Test_int (Proj.Gt, bound) ]
+let get_eq (c : int cell) bound : bool = get_at c [ Proj.Test_int (Proj.Eq, bound) ]
+
+
 (** [thunk name f arg]: put a thunk named [name] in the current space (Fumola: [name := thunk { body }]); forcing it
     runs [f arg] within this space. If the name already holds a thunk with the same function and an equal argument,
     that thunk is kept, with its result; otherwise it is replaced, and everything that forced it is marked. *)
