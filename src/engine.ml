@@ -301,14 +301,21 @@ type stats = {
   mutable forces : int;  (** thunk forces *)
   mutable misses : int;  (** thunk bodies run because the thunk had no result (Fumola's [forceBeginCacheMiss]) *)
   mutable reevaluations : int;  (** thunk bodies run because a repair found an input changed *)
+  mutable edge_signals : int;
+  mutable edge_alignments : int;
+  mutable aligned_repairs : int;
+  mutable repair_checks : int;
+  mutable readers_scanned : int;
   mutable reuses : int;  (** forces answered from a cached result, every input unchanged *)
 }
 
-let st = { puts = 0; gets = 0; forces = 0; misses = 0; reevaluations = 0; reuses = 0 }
+let st = { puts = 0; gets = 0; forces = 0; misses = 0; reevaluations = 0; reuses = 0;
+  edge_signals = 0; edge_alignments = 0; aligned_repairs = 0; repair_checks = 0; readers_scanned = 0 }
 let stats () = { st with puts = st.puts }
 
 let reset_stats () =
-  st.puts <- 0; st.gets <- 0; st.forces <- 0; st.misses <- 0; st.reevaluations <- 0; st.reuses <- 0
+  st.puts <- 0; st.gets <- 0; st.forces <- 0; st.misses <- 0; st.reevaluations <- 0; st.reuses <- 0;
+  st.edge_signals <- 0; st.edge_alignments <- 0; st.aligned_repairs <- 0; st.repair_checks <- 0; st.readers_scanned <- 0
 
 let log_on = Sys.getenv_opt "ADAPTON_LOG" = Some "1"
 let fail fmt = Printf.ksprintf failwith ("adapton_ml: " ^^ fmt)
@@ -348,7 +355,13 @@ let span_open : (string * float * int array) list ref = ref []
 let span_done : (string * float) list ref = ref []
 
 (* the counts so far, in the order a span's end logs them: puts, gets, forces, misses, re-evaluations, reuses *)
+(* The six-field history format stays unchanged. *)
 let count_vector () = [| st.puts; st.gets; st.forces; st.misses; st.reevaluations; st.reuses |]
+
+(** Direct counters. readers_scanned is a local diagnostic in stats only. *)
+let count_vector_v8 () =
+  [| st.puts; st.gets; st.forces; st.misses; st.reevaluations; st.reuses;
+     st.edge_signals; st.edge_alignments; st.aligned_repairs; st.repair_checks |]
 
 (** A timed span begins (Fumola: [A.timeBegin]). In history mode, a [timeBegin] event at this place in the history,
     taking no meta-time, so that the standard holds where each span begins; in performance mode only the clock is
@@ -561,6 +574,9 @@ let thunk_dirty (s : slot) = match s.node with N_thunk t -> any_signaled t.trace
 (* an edge's status set, with an EdgeSignaled or EdgeAligned event and the edge as it now stands *)
 let set_signaled (x : edge) b =
   if x.live then begin
+    if !counting && x.source != nowhere then (
+      if b then st.edge_signals <- st.edge_signals + 1
+      else st.edge_alignments <- st.edge_alignments + 1);
     x.signaled <- b;
     ev (if b then History.Edge_signaled x.id else History.Edge_aligned x.id);
     log_edge x
@@ -588,6 +604,7 @@ let signal (target : slot) (fresh : value option) (from : History.node_id) =
       let t, forces_only = Stack.pop work in
       readers_iter
         (fun (edge : edge) ->
+          if !counting then st.readers_scanned <- st.readers_scanned + 1;
           if not edge.signaled then begin
             let misaligned =
               match edge.action with
@@ -808,6 +825,7 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
     else if not edge.signaled then walk (i + 1)
     else
       let holds =
+        if !counting then st.repair_checks <- st.repair_checks + 1;
         match edge.action with
         | Put a -> alloc_same a edge.target.node (* (false for [N_none]) *)
         | Get (seen, p) -> (
@@ -834,6 +852,7 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
   in
   let rec loop () = walk 0 && if any_signaled trace then loop () else true in
   if loop () then begin
+    if !counting then st.aligned_repairs <- st.aligned_repairs + 1;
     ev (History.Repair_end (nid, Aligned));
     ev (History.Force_end demand.id);
     if log_on then Printf.eprintf "force %s: cached, repaired\n" (Symbol.to_string s.name);
