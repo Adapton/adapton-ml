@@ -47,7 +47,7 @@ The engine ([`src/adapton.ml`](src/adapton.ml)) is adapton-rs's, which is Fumola
 the newest node only, a replaced thunk's trace removed with it. A put marks the edges that read what it changed, and
 then the edges into their sources (Algorithm 1 of Hammer et al., *Incremental computation with names*, OOPSLA 2015);
 a force walks its thunk's trace in order and reruns the thunk only if an input really changed. Allocation edges are
-recorded, marked and checked as Nominal Adapton's, and a force ends all clean, as in adapton-rs 0.1.3 and Fumola.
+recorded, marked and checked as Nominal Adapton's, and a force ends all clean, as in adapton-rs and Fumola.
 
 What OCaml changes:
 
@@ -98,7 +98,7 @@ editing the list and building the tree again from scratch would hold, so a progr
 still get back the list it stands for. The test checks both ways of editing against a build from scratch, after every
 edit (240 runs, up to 300 elements, K from 0 to 3). It is the merge sort's treeFromList preparation step in the
 standard (the experiments `listtree-list` and `listtree-tree`). The merge sort on the list tree (`sorted_stream`,
-`sort_tree`: each leaf's chunk sorted, each node's two sides merged lazily) is the standard's sort from version 4 on
+`sort_tree`: each leaf's chunk sorted, each node's two sides merged lazily) is the standard's sort
 (`mergesort-tree` and `mergesort-list`): its edits go to the tree or the list, and neither walks the list.
 
 ## Crossover plots
@@ -210,7 +210,7 @@ implementation and in the standard. It is a path of steps applied left to right:
 - `Pick [p; q]`: several projections at once, their parts as a tuple, printed `(p, q)`.
 
 In history mode, a projected edge's JSON carries `"projection": ".0"`. An edge without a projection writes nothing new,
-so every history that uses no projection is as it was. The standard's `typecheck` experiment (version 2 on) uses projected gets.
+so every history that uses no projection is as it was. The standard's `typecheck` experiment uses projected gets.
 
 ## Hash tries
 
@@ -299,23 +299,14 @@ edited input, after the clock stops.
 
 ## Consensus
 
-[Standard v7](https://github.com/Adapton/adapton-consensus/pull/43) checks the eight manifest histories,
-including two rename cases and a scope edit that changes the target of a use without changing its type.
-The [general chunking suite](https://github.com/Adapton/adapton-consensus/blob/main/standard/general-chunking.md)
-adds 167 bounded histories and 4,831 demands, including 12 n-ary trie histories. Each output must agree with a fresh checker. The suite compares
-normalized graph histories including edge status. Timing and crossover positions are experimental results.
+CI uses [`consensus-ref`](consensus-ref) to select the [adapton-consensus](https://github.com/Adapton/adapton-consensus) checkout.
+Run the shared experiments with that checkout to reproduce the check. The checker compares
+outputs with fresh computations and normalized DCG histories with the standard.
+Timing and crossover points are measured separately.
 
-CI's `consensus` job checks this library against the **standard**: what the members of
-[adapton-consensus](https://github.com/Adapton/adapton-consensus) agreed on for its experiments, where no implementation
-is canonical. From version 3 the standard has three parts, all read from one history: the history itself (every event,
-node version and edge), where each timed span begins and ends, and the engine's six counts within each span.
-
-adapton-ml is one of the three **core** members, with adapton-rs and adapton-lean: a new version is adopted
-when all three reproduce it. Fumola and the newer ports are secondary members, which follow when they can.
-
-A change here that alters the history fails the job, which names the first differing item. A new semantics is proposed
-there, as a pull request updating the standard, named in this repository's `consensus-ref` file (normally `main`) while
-the core members follow it. See its [WORKFLOW.md](https://github.com/Adapton/adapton-consensus/blob/main/WORKFLOW.md).
+This port is a **Core** member. Propose changes to the expected history in adapton-consensus.
+Adoption requires every Core implementation to reproduce the proposal.
+See the [adoption process](https://github.com/Adapton/adapton-consensus/blob/main/WORKFLOW.md) and [member status](https://github.com/Adapton/adapton-consensus/blob/main/members.json).
 
 [`tools/agree.py`](tools/agree.py) still compares report 92's bench here with adapton-rs's, count for count, by hand:
 
