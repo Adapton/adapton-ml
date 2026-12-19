@@ -434,3 +434,32 @@ let chunk_remove (head : 'x in_chunk List.t cell) (s : Symbol.t) =
         else go (Option.get (List.next ed)) (Some ed)
   in
   go (List.cursor head) None
+
+(** Fused two-output filter on a chunked level tree. A chunk kernel returns
+    two ordered subsequences, possibly empty. Use a distinct space per pass.
+    The kernel must be a stable function with all changing parameters in arg.
+    Retain input gaps with two surviving children, contract unary gaps. *)
+let split_filter ~space kernel arg tree =
+  let rec walk t =
+    match get t with
+    | Empty -> None, None
+    | Element (s, chunk) ->
+        let a,b = memo (Symbol.tag s "split") kernel (arg, chunk) in
+        let leaf tag items =
+          if Array.length items = 0 then None
+          else Some (cell (Symbol.tag s tag) (Element (s, items)))
+        in
+        let l = leaf "keepL" a in
+        l, leaf "keepR" b
+    | Binary {symbol;level;left;right} ->
+        let a,b = walk left in
+        let c,d = walk right in
+        let join tag x y = match x,y with
+          | None,z | z,None -> z
+          | Some left, Some right ->
+              Some (cell (Symbol.tag symbol tag) (Binary {symbol;level;left;right}))
+        in
+        let l = join "gapL" a c in
+        l, join "gapR" b d
+  in
+  within_space space (fun () -> walk tree)

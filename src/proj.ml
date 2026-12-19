@@ -11,9 +11,12 @@
    component by position, an array element, the value under a key in an association list, or several projections at
    once (nested), giving a tuple of their parts. *)
 
+type int_test = Lt | Gt | Eq
+
 type t = step list
 
 and step =
+  | Test_int of int_test * int  (** Observe only the Boolean outcome of an integer comparison. *)
   | Field of int  (** a record field, tuple component or constructor argument, by position from 0: [.i] *)
   | Index of int  (** an array element: [[i]] *)
   | Key of Obj.t  (** in an association list, the value paired with the first equal key, as an option: [{k}] *)
@@ -59,6 +62,11 @@ let rec apply (p : t) (v : Obj.t) : Obj.t option =
 
 and step s v =
   match s with
+  | Test_int (op, bound) ->
+      if not (Obj.is_int v) then None
+      else
+        let x : int = Obj.obj v in
+        Some (Obj.repr (match op with Lt -> x < bound | Gt -> x > bound | Eq -> x = bound))
   | Field i | Index i -> component v i
   | Key k -> assoc k v
   | Pick ps ->
@@ -78,6 +86,8 @@ let rec to_string ?(show = fun (_ : Obj.t) -> "?") (p : t) =
   String.concat ""
     (Stdlib.List.map
        (function
+         | Test_int (op, bound) ->
+             (match op with Lt -> "<" | Gt -> ">" | Eq -> "=") ^ string_of_int bound
          | Field i -> "." ^ string_of_int i
          | Index i -> "[" ^ string_of_int i ^ "]"
          | Key k -> "{" ^ show k ^ "}"
