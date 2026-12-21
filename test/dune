@@ -1,3 +1,3 @@
-(test
- (name test_adapton)
+(tests
+ (names test_adapton counts_v8)
  (libraries adapton str unix))

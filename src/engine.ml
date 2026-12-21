@@ -122,6 +122,8 @@ type engine = {
   mutable meta : int;  (** the meta-time *)
   history_on : bool;  (** fixed at [reset] *)
   mutable versions : int SM.t;  (** (history) each name's newest version, by its meta-time *)
+  mutable baselines : (int * (History.node_id * string * value option) SM.t) SM.t;
+  mutable checkpoints : History.checkpoint list;
   mutable h_events : (int * History.event) list;  (** (history) newest first *)
   mutable h_nodes : (int * History.node_id * History.node) list;
   mutable h_edges : (int * int * History.edge) list;
@@ -138,6 +140,7 @@ let fresh () =
     meta = 0;
     history_on = !mode = History;
     versions = SM.empty;
+    baselines = SM.empty; checkpoints = [];
     h_events = [];
     h_nodes = [];
     h_edges = [];
@@ -301,14 +304,21 @@ type stats = {
   mutable forces : int;  (** thunk forces *)
   mutable misses : int;  (** thunk bodies run because the thunk had no result (Fumola's [forceBeginCacheMiss]) *)
   mutable reevaluations : int;  (** thunk bodies run because a repair found an input changed *)
+  mutable edge_signals : int;
+  mutable edge_alignments : int;
+  mutable aligned_repairs : int;
+  mutable repair_checks : int;
+  mutable readers_scanned : int;
   mutable reuses : int;  (** forces answered from a cached result, every input unchanged *)
 }
 
-let st = { puts = 0; gets = 0; forces = 0; misses = 0; reevaluations = 0; reuses = 0 }
+let st = { puts = 0; gets = 0; forces = 0; misses = 0; reevaluations = 0; reuses = 0;
+  edge_signals = 0; edge_alignments = 0; aligned_repairs = 0; repair_checks = 0; readers_scanned = 0 }
 let stats () = { st with puts = st.puts }
 
 let reset_stats () =
-  st.puts <- 0; st.gets <- 0; st.forces <- 0; st.misses <- 0; st.reevaluations <- 0; st.reuses <- 0
+  st.puts <- 0; st.gets <- 0; st.forces <- 0; st.misses <- 0; st.reevaluations <- 0; st.reuses <- 0;
+  st.edge_signals <- 0; st.edge_alignments <- 0; st.aligned_repairs <- 0; st.repair_checks <- 0; st.readers_scanned <- 0
 
 let log_on = Sys.getenv_opt "ADAPTON_LOG" = Some "1"
 let fail fmt = Printf.ksprintf failwith ("adapton_ml: " ^^ fmt)
@@ -331,7 +341,7 @@ let history_mode () = !e.history_on
 
 (** The history so far (empty in performance mode), in order. *)
 let history () : History.t =
-  { events = Stdlib.List.rev !e.h_events; nodes = Stdlib.List.rev !e.h_nodes; edges = Stdlib.List.rev !e.h_edges }
+  { checkpoints = Stdlib.List.rev !e.checkpoints; events = Stdlib.List.rev !e.h_events; nodes = Stdlib.List.rev !e.h_nodes; edges = Stdlib.List.rev !e.h_edges }
 
 (* ---- the history (each a no-op in performance mode) *)
 
@@ -348,7 +358,13 @@ let span_open : (string * float * int array) list ref = ref []
 let span_done : (string * float) list ref = ref []
 
 (* the counts so far, in the order a span's end logs them: puts, gets, forces, misses, re-evaluations, reuses *)
+(* The six-field history format stays unchanged. *)
 let count_vector () = [| st.puts; st.gets; st.forces; st.misses; st.reevaluations; st.reuses |]
+
+(** Direct counters. readers_scanned is a local diagnostic in stats only. *)
+let count_vector_v8 () =
+  [| st.puts; st.gets; st.forces; st.misses; st.reevaluations; st.reuses;
+     st.edge_signals; st.edge_alignments; st.aligned_repairs; st.repair_checks |]
 
 (** A timed span begins (Fumola: [A.timeBegin]). In history mode, a [timeBegin] event at this place in the history,
     taking no meta-time, so that the standard holds where each span begins; in performance mode only the clock is
@@ -561,6 +577,9 @@ let thunk_dirty (s : slot) = match s.node with N_thunk t -> any_signaled t.trace
 (* an edge's status set, with an EdgeSignaled or EdgeAligned event and the edge as it now stands *)
 let set_signaled (x : edge) b =
   if x.live then begin
+    if !counting && x.source != nowhere then (
+      if b then st.edge_signals <- st.edge_signals + 1
+      else st.edge_alignments <- st.edge_alignments + 1);
     x.signaled <- b;
     ev (if b then History.Edge_signaled x.id else History.Edge_aligned x.id);
     log_edge x
@@ -588,6 +607,7 @@ let signal (target : slot) (fresh : value option) (from : History.node_id) =
       let t, forces_only = Stack.pop work in
       readers_iter
         (fun (edge : edge) ->
+          if !counting then st.readers_scanned <- st.readers_scanned + 1;
           if not edge.signaled then begin
             let misaligned =
               match edge.action with
@@ -808,6 +828,7 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
     else if not edge.signaled then walk (i + 1)
     else
       let holds =
+        if !counting then st.repair_checks <- st.repair_checks + 1;
         match edge.action with
         | Put a -> alloc_same a edge.target.node (* (false for [N_none]) *)
         | Get (seen, p) -> (
@@ -834,6 +855,7 @@ and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
   in
   let rec loop () = walk 0 && if any_signaled trace then loop () else true in
   if loop () then begin
+    if !counting then st.aligned_repairs <- st.aligned_repairs + 1;
     ev (History.Repair_end (nid, Aligned));
     ev (History.Force_end demand.id);
     if log_on then Printf.eprintf "force %s: cached, repaired\n" (Symbol.to_string s.name);
@@ -968,6 +990,50 @@ let peek (c : 'a cell) : 'a option = match node_find c.cell_name with Some (N_ce
 (** A thunk's cached result, if any, without forcing it or recording an edge. *)
 let peek_thunk (t : 'a thunk) : 'a option =
   match node_find t.thunk_name with Some (N_thunk { result = Some v; _ }) -> Some (Obj.obj v) | _ -> None
+
+(** Record a settled observation after an outer force. Published values are
+    immutable, as required by change propagation. Hold the value itself, never
+    the mutable slot or the printed representation. *)
+let checkpoint (root : 'a thunk) =
+  let en = !e and name = root.thunk_name in
+  if en.history_on then begin
+    let invalid () = invalid_arg "checkpoint requires a completed outer force of this root" in
+    if en.stack <> [] then invalid ();
+    let demand = match en.h_events with
+      | (_, (History.Force_end id | History.Update_edge id)) :: _ -> id
+      | _ -> invalid () in
+    (match Stdlib.List.find_opt (fun (_, id, _) -> id = demand) en.h_edges with
+     | Some (_, _, edge) when edge.source.space = None && edge.target.space = Some name -> ()
+     | _ -> invalid ());
+    let event_count = Stdlib.List.length en.h_events in
+    let previous, old = match SM.find_opt name en.baselines with
+      | Some (n, _) when n >= event_count -> invalid ()
+      | Some (n, prev) -> Some n, prev
+      | None -> None, SM.empty in
+    let current = ref SM.empty in
+    ST.iter (fun (s : slot) ->
+      let add kind value =
+        current := SM.add s.name (node_id s.name, kind, value) !current in
+      match s.node with
+      | N_none -> ()
+      | N_cell v -> add "cell" (Some v)
+      | N_thunk t -> add "result" t.result) !g.slots;
+    let row _ before after =
+      let version = Option.map (fun (id,_,_) -> id) in
+      let kind, relation = match before, after with
+        | Some (_,k,_), None -> k, "absent"
+        | _, Some (_,k,None) -> k, "unevaluated"
+        | None, Some (_,k,Some _) -> k, "new"
+        | Some (_,k,Some v), Some (_,j,Some w) when k=j ->
+            j, (if same_value v w then "same" else "changed")
+        | _, Some (_,k,_) -> k, "unknown"
+        | None,None -> assert false in
+      Some History.{ before = version before; after = version after; kind; relation } in
+    let comparisons = SM.merge row old !current |> SM.bindings |> Stdlib.List.rev_map snd in
+    let cp = History.{event_count; previous; root = node_id name; comparisons} in
+    en.baselines <- SM.add name (event_count, !current) en.baselines;
+    en.checkpoints <- cp :: en.checkpoints
+  end
 
 (** Write a cell without an allocation edge (Fumola: [A.poke]), as a counter is written: the meta-time ticks; a value
     equal to the one there changes nothing; else a new version (a PokeNode event in history mode), and the cell's
