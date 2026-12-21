@@ -38,12 +38,19 @@ let run path output =
     | _ -> failwith "invalid row"
   in
   In_channel.with_open_text path (fun ic ->
-    Stdlib.List.iter (fun line ->
+    let process line =
       match String.split_on_char ' ' line with
       | "I" :: _ -> ignore (execute line)
       | "D" :: ids ->
           let row = Stdlib.List.concat_map (fun id -> collect (force (thunk_at (name id)))) ids in
           Printf.printf "OUT [%s]\n" (String.concat "," row)
       | id :: _ -> ignore (thunk (name id) execute line)
-      | [] -> failwith "empty instruction") (In_channel.input_lines ic));
+      | [] -> failwith "empty instruction"
+    in
+    let rec loop () =
+      match In_channel.input_line ic with
+      | None -> ()
+      | Some line -> process line; loop ()
+    in
+    loop ());
   Out_channel.with_open_text output (fun oc -> output_string oc (History.to_json (history ())))
