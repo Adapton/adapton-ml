@@ -1,3 +1,12 @@
+## 0.3.0 (unreleased)
+
+This release targets [Adapton standard v8](https://github.com/Adapton/adapton-consensus/blob/v8/standard/release-v8.md).
+The changes below build on the 0.2.0 work described next. For users upgrading from opam 0.1.0, both sections apply.
+
+- Count edge signals, edge alignments, aligned repairs and repair checks without recording a history. Update code that constructs statistics records to supply the new fields. Timing events retain the original six counters.
+- Capture optional settled checkpoints after a demand in history mode to compare stored values across repairs.
+- Choose an n-ary hash trie and reuse bounded path symbols and branch projections. Regression tests cover repeated edits to a single leaf.
+
 ## 0.2.0 (2026-12-15)
 
 The library now reproduces version 4 of the Adapton standard
