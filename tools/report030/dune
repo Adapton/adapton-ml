@@ -1,0 +1,4 @@
+(executable
+ (name trial)
+ (optional)
+ (libraries adapton incremental mtime.clock.os))
