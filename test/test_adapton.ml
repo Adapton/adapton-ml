@@ -335,6 +335,17 @@ module SMap = Map.Make (Symbol)
 let key i = Symbol.text (Printf.sprintf "k%d" i)
 
 let () =
+  test "sharing trie paths preserves version names across the cache boundary" (fun () ->
+      let arg (s : Symbol.t) = match s.kind with Symbol.Call (_, p) -> p | _ -> failwith "call" in
+      let name = sym "version" in
+      let path = H.path_of (key 1) 9 in
+      let a = H.node_name name path and b = H.node_name (sym "next") path in
+      check "same path symbol" (arg a == arg b);
+      check "distinct version names" (not (Symbol.equal a b));
+      for depth = 0 to 30 do
+        let path = H.path_of (key 2) depth in
+        check "unchanged node name" (Symbol.equal (H.node_name name path) (Symbol.call name (sym path)))
+      done);
   test "a hash trie agrees with Map over versions of adds and removes" (fun () ->
       Adapton.set_mode perf_mode;
       let st = Stdlib.Random.State.make [| 7 |] in
