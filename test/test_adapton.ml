@@ -335,6 +335,17 @@ module SMap = Map.Make (Symbol)
 let key i = Symbol.text (Printf.sprintf "k%d" i)
 
 let () =
+  test "sharing trie paths preserves version names across the cache boundary" (fun () ->
+      let arg (s : Symbol.t) = match s.kind with Symbol.Call (_, p) -> p | _ -> failwith "call" in
+      let name = sym "version" in
+      let path = H.path_of (key 1) 9 in
+      let a = H.node_name name path and b = H.node_name (sym "next") path in
+      check "same path symbol" (arg a == arg b);
+      check "distinct version names" (not (Symbol.equal a b));
+      for depth = 0 to 30 do
+        let path = H.path_of (key 2) depth in
+        check "unchanged node name" (Symbol.equal (H.node_name name path) (Symbol.call name (sym path)))
+      done);
   test "a hash trie agrees with Map over versions of adds and removes" (fun () ->
       Adapton.set_mode perf_mode;
       let st = Stdlib.Random.State.make [| 7 |] in
@@ -696,6 +707,24 @@ let () =
     check "found" (demand (W.add empty ~name (key 1) 4) = (Some 4,1));
     check "replaced" (demand (W.add empty ~name (key 1) 5) = (Some 5,1));
     check "removed" (demand (W.remove empty ~name (key 1)) = (None,0)))
+
+let () =
+  test "a quiet sibling has a bounded reader list" (fun () ->
+      set_mode Performance;
+      let x = cell (sym "x") 0 and y = cell (sym "y") 0 in
+      let total = thunk (sym "sum") add (x, y) in
+      let root = thunk (sym "root") twice total in
+      check "initial demand" (force root = 0);
+      for i = 1 to 100 do
+        put x (i mod 2);
+        check "repair" (force root = 2 * (i mod 2));
+        check "only internal edges" (graph_size () = (4, 3));
+        (* Compaction allows a small number of inactive slots. *)
+        ST.iter (fun (s : slot) -> check "bounded readers" (s.nreaders <= 10)) !g.slots
+      done;
+      put y 7;
+      check "quiet sibling still signals" (force root = 14);
+      set_mode env_mode)
 
 let () =
   if !failures > 0 then (

@@ -62,3 +62,74 @@ let () =
     let all = Stdlib.List.init 16 Fun.id in
     assert (split n = (Stdlib.List.filter (fun x -> x < n) all,
                        Stdlib.List.filter (fun x -> x > n) all))) [5;0;15;8;5]
+
+(* A changed integer can leave the observed Boolean unchanged. Check both
+   stored values and the propagation decisions, including a net-zero edit. *)
+let () =
+  set_mode History;
+  let x = cell (Symbol.text "x") 2 in
+  let t = thunk (Symbol.text "small") (fun c -> get_lt c 5) x in
+  let demand expected =
+    assert (force t = expected);
+    checkpoint t
+  in
+  let relation name =
+    let cp = Stdlib.List.hd (Stdlib.List.rev (history ()).checkpoints) in
+    let row = Stdlib.List.find (fun (r : History.comparison) ->
+        match r.after with
+        | Some id -> id.space = Some name
+        | None -> false) cp.comparisons in
+    row.relation
+  in
+  demand true;
+  reset_stats ();
+  put x 4;
+  demand true;
+  assert ((stats ()).edge_signals = 0 && (stats ()).reevaluations = 0);
+  assert (relation (cell_name x) = "changed" && relation (thunk_name t) = "same");
+  reset_stats ();
+  put x 5;
+  put x 4;
+  demand true;
+  assert (count_vector_v8 () = [|2;0;1;0;0;1;1;1;1;1|]);
+  assert (relation (cell_name x) = "same" && relation (thunk_name t) = "same");
+  reset_stats ();
+  put x 5;
+  demand false;
+  assert (relation (cell_name x) = "changed" && relation (thunk_name t) = "changed")
+
+(* Reuse the other leaf when an edit moves an occurrence across the bound.
+   Dropping the empty side contracts the gap. Undo must rebuild it in order. *)
+let () =
+  let open Level_tree in
+  Stdlib.List.iter (fun mode ->
+    set_mode mode;
+    let a = Symbol.text "a" and b = Symbol.text "b" in
+    let left = leaf_of a [|a, 1|] and right = leaf_of b [|b, 2|] in
+    let tree = cell (Symbol.text "input") (Binary {symbol=b; level=Symbol.level b; left; right}) in
+    let calls = ref 0 in
+    let kernel (bound, chunk) =
+      incr calls;
+      Array.of_list (Stdlib.List.filter (fun (_,v) -> v < bound) (Array.to_list chunk)),
+      Array.of_list (Stdlib.List.filter (fun (_,v) -> v > bound) (Array.to_list chunk))
+    in
+    let rec values t = match get t with
+      | Empty -> []
+      | Element (_,xs) -> Stdlib.List.map snd (Array.to_list xs)
+      | Binary {left;right;_} -> values left @ values right in
+    let collect = function None -> [] | Some t -> values t in
+    let check expected n =
+      calls := 0;
+      let l,r = split_filter ~space:(Symbol.text "split") kernel 5 tree in
+      assert ((collect l, collect r) = expected);
+      assert (!calls = n)
+    in
+    check ([1;2],[]) 2;
+    check ([1;2],[]) 0;
+    put left (Element (a,[|a,7|]));
+    check ([2],[7]) 1;
+    put left (Element (a,[|a,5|]));
+    check ([2],[]) 1;
+    put left (Element (a,[|a,1|]));
+    check ([1;2],[]) 1
+  ) [Timing; Performance; History]

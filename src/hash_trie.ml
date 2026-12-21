@@ -45,7 +45,22 @@ type 'v node =
 type 'v t = { name : Symbol.t; depth : int; root : 'v node cell }
 
 (** The name of the node at a path ("/" for the root, "/01" for left then right) in the map version [name]. *)
-let node_name name path = Symbol.call name (Symbol.text path)
+let node_name =
+  (* Share only the immutable argument of the call, never the version's name or a cell.
+     Through depth 9 there are 1023 binary paths including the root. Bound the table
+     even if callers supply arbitrary strings. Longer paths bypass it. *)
+  let paths = Hashtbl.create 32 in
+  let path_symbol path =
+    if String.length path > 10 then Symbol.text path
+    else
+      match Hashtbl.find_opt paths path with
+      | Some symbol -> symbol
+      | None ->
+          let symbol = Symbol.text path in
+          if Hashtbl.length paths < 1023 then Hashtbl.add paths path symbol;
+          symbol
+  in
+  fun name path -> Symbol.call name (path_symbol path)
 
 (** Bit [i] of a key's path. *)
 let bit (k : Symbol.t) i = (k.h lsr i) land 1
@@ -130,10 +145,13 @@ let remove m ~name k : 'v t = change m ~name k Remove
 
 (** [find m k]: the value bound to [k], if any. It reads the cells on [k]'s path, from the root to its leaf, each by a
     projected get: from a branch the child taken, from the leaf the value under [k]. *)
-let find (m : 'v t) (k : Symbol.t) : 'v option =
+let find =
+  (* Every branch uses the same two projections. The leaf projection depends on k. *)
+  let left = [ Proj.Field 1 ] and right = [ Proj.Field 2 ] in
+  fun (m : 'v t) (k : Symbol.t) ->
   let rec go node i =
     if i = m.depth then (get_at node [ Proj.Field 1; Proj.key k ] : 'v option)
-    else go (get_at node [ Proj.Field (1 + bit k i) ] : 'v node cell) (i + 1)
+    else go (get_at node (if bit k i = 0 then left else right) : 'v node cell) (i + 1)
   in
   go m.root 0
 
