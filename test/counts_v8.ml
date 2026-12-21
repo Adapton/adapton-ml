@@ -14,6 +14,7 @@ let run mode =
   (* Compare actual values, including an equal result under a new version. *)
   let prev = ref None in
   let checkpoint expected new_versions =
+    Adapton.checkpoint u;
     if mode = History then begin
       let h = history () and counts = count_vector_v8 () in
       let values = Option.get (peek c), Option.get (peek_thunk t), Option.get (peek_thunk u) in
@@ -46,6 +47,7 @@ let run mode =
   checkpoint (3,1,1) (true,false,false);
   let restore = snapshot () in
   let h = history () in
+  assert (Stdlib.List.length h.checkpoints = (if mode = History then 5 else 0));
   if mode <> History then assert (h.events=[] && h.nodes=[] && h.edges=[]) else assert (h.events<>[]);
   [init;edit;repair;hit;change;restore]
 let () =

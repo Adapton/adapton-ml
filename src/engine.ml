@@ -122,6 +122,8 @@ type engine = {
   mutable meta : int;  (** the meta-time *)
   history_on : bool;  (** fixed at [reset] *)
   mutable versions : int SM.t;  (** (history) each name's newest version, by its meta-time *)
+  mutable baselines : (int * (History.node_id * string * value option) SM.t) SM.t;
+  mutable checkpoints : History.checkpoint list;
   mutable h_events : (int * History.event) list;  (** (history) newest first *)
   mutable h_nodes : (int * History.node_id * History.node) list;
   mutable h_edges : (int * int * History.edge) list;
@@ -138,6 +140,7 @@ let fresh () =
     meta = 0;
     history_on = !mode = History;
     versions = SM.empty;
+    baselines = SM.empty; checkpoints = [];
     h_events = [];
     h_nodes = [];
     h_edges = [];
@@ -338,7 +341,7 @@ let history_mode () = !e.history_on
 
 (** The history so far (empty in performance mode), in order. *)
 let history () : History.t =
-  { events = Stdlib.List.rev !e.h_events; nodes = Stdlib.List.rev !e.h_nodes; edges = Stdlib.List.rev !e.h_edges }
+  { checkpoints = Stdlib.List.rev !e.checkpoints; events = Stdlib.List.rev !e.h_events; nodes = Stdlib.List.rev !e.h_nodes; edges = Stdlib.List.rev !e.h_edges }
 
 (* ---- the history (each a no-op in performance mode) *)
 
@@ -987,6 +990,50 @@ let peek (c : 'a cell) : 'a option = match node_find c.cell_name with Some (N_ce
 (** A thunk's cached result, if any, without forcing it or recording an edge. *)
 let peek_thunk (t : 'a thunk) : 'a option =
   match node_find t.thunk_name with Some (N_thunk { result = Some v; _ }) -> Some (Obj.obj v) | _ -> None
+
+(** Record a settled observation after an outer force. Published values are
+    immutable, as required by change propagation. Hold the value itself, never
+    the mutable slot or the printed representation. *)
+let checkpoint (root : 'a thunk) =
+  let en = !e and name = root.thunk_name in
+  if en.history_on then begin
+    let invalid () = invalid_arg "checkpoint requires a completed outer force of this root" in
+    if en.stack <> [] then invalid ();
+    let demand = match en.h_events with
+      | (_, (History.Force_end id | History.Update_edge id)) :: _ -> id
+      | _ -> invalid () in
+    (match Stdlib.List.find_opt (fun (_, id, _) -> id = demand) en.h_edges with
+     | Some (_, _, edge) when edge.source.space = None && edge.target.space = Some name -> ()
+     | _ -> invalid ());
+    let event_count = Stdlib.List.length en.h_events in
+    let previous, old = match SM.find_opt name en.baselines with
+      | Some (n, _) when n >= event_count -> invalid ()
+      | Some (n, prev) -> Some n, prev
+      | None -> None, SM.empty in
+    let current = ref SM.empty in
+    ST.iter (fun (s : slot) ->
+      let add kind value =
+        current := SM.add s.name (node_id s.name, kind, value) !current in
+      match s.node with
+      | N_none -> ()
+      | N_cell v -> add "cell" (Some v)
+      | N_thunk t -> add "result" t.result) !g.slots;
+    let row _ before after =
+      let version = Option.map (fun (id,_,_) -> id) in
+      let kind, relation = match before, after with
+        | Some (_,k,_), None -> k, "absent"
+        | _, Some (_,k,None) -> k, "unevaluated"
+        | None, Some (_,k,Some _) -> k, "new"
+        | Some (_,k,Some v), Some (_,j,Some w) when k=j ->
+            j, (if same_value v w then "same" else "changed")
+        | _, Some (_,k,_) -> k, "unknown"
+        | None,None -> assert false in
+      Some History.{ before = version before; after = version after; kind; relation } in
+    let comparisons = SM.merge row old !current |> SM.bindings |> Stdlib.List.rev_map snd in
+    let cp = History.{event_count; previous; root = node_id name; comparisons} in
+    en.baselines <- SM.add name (event_count, !current) en.baselines;
+    en.checkpoints <- cp :: en.checkpoints
+  end
 
 (** Write a cell without an allocation edge (Fumola: [A.poke]), as a counter is written: the meta-time ticks; a value
     equal to the one there changes nothing; else a new version (a PokeNode event in history mode), and the cell's
