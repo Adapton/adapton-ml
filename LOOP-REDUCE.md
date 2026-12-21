@@ -1,8 +1,6 @@
-# Candidates for Adapton v8
+# Ordered reduction with Loop.reduce
 
-This is an OCaml prototype. The consensus checks still target the published standard. We need a shared specification, reference histories and agreement across implementations before claiming v8 support.
-
-## Ordered reduction in Loop
+This experimental OCaml helper uses the existing Loop engine. The v8 standard covers counters and checkpoints. The reduction schedule and spatial design questions below remain local experiments.
 
 [Report 019](https://adapton.github.io/adapton-reports/019/#build-results) builds an index from chunks of rectangles. A sequential accumulator makes a front edit change every later prefix. A balanced reduction makes each partial index depend only on its own chunk. Only ancestors of changed results need to merge again.
 
@@ -32,7 +30,7 @@ Choose the abstraction by the input and the dependencies.
 
 In the two-leaf test, changing the left input invokes one leaf callback in `Loop.reduce` and two in `reduce_up`. Both give the same answer. The extra leaf destinations cost space. Test their value on expensive chunks before adopting the helper.
 
-### Proposed history contract
+## Schedule and dependencies
 
 Split each nonempty interval at the floor midpoint until each leaf holds one input. Emit the left subtree, right subtree, then merge. A leaf step uses the input symbol tagged `partial`. A merge uses the first symbol of the right subtree tagged `merge`. The completed plan runs under the caller's Loop name at k = 0. The Loop scheduling tree and the reduction tree have different roles.
 
@@ -43,7 +41,7 @@ A leaf reads no predecessor. A merge gets the left destination and then the prec
 - [ ] Compare the same inputs with `reduce_up` for time, retained space and callback counts. Include edits that split or remove a chunk before specifying dynamic layouts.
 - [ ] Agree on symbol derivation and evaluation order. Capture complete histories for the small cases in each Core language, with no timing thresholds.
 
-## Quadtree candidate
+## Open questions for quadtree construction
 
 [Report 018](https://adapton.github.io/adapton-reports/018/) studies spatial queries. [Report 019](https://adapton.github.io/adapton-reports/019/) studies construction. Keep the following decisions open until we can compare the alternatives.
 
