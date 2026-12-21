@@ -314,6 +314,8 @@ It prints timings beside the counts, for interest only. For measurements of this
 `dune test` runs:
 
 - adapton-rs's engine tests, ported;
+- comparison reads across edits, undone edits and bound changes, including v8 checkpoint values and direct counts;
+- split filtering after a point moves between outputs or drops out of both, checking order and leaf reuse;
 - the symbol hashes against Rust's;
 - the random input against Fumola's;
 - the merge sort, with every repair checked against a sort from scratch after removals kept one after another;
