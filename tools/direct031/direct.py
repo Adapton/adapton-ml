@@ -53,7 +53,7 @@ def generate(path):
            lambda body: with_mark(body,'false'))
     op('  if (read_live x) then begin\n    if !counting','\n\n(* Signaling','x','()')
     op('      if read_id x = 0 then','\n  | _ -> fresh_edge','x')
-    op('  write_id x id;', '\n  !g.edges <- !g.edges + 1;', 'x')
+    op('  write_id x id;', ';\n  !g.edges <- !g.edges + 1;', 'x')
     op('      if (read_live demand) then begin',';\n      if any_signaled trace','demand','()')
 
     # These operations visit a whole trace. Select width once, then emit
