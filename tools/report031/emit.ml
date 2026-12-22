@@ -9,7 +9,7 @@ let rec literal (s:Symbol.t) =
     | Symbol.Text t -> sprintf "Symbol.Text %S" t
     | Symbol.Tag (x,t) -> sprintf "Symbol.Tag (%s,%s)" (literal x) (literal t)
     | Symbol.Call _ -> assert false in
-  sprintf "{Symbol.h=%d; level=%d; kind=%s}" s.h s.level kind
+  sprintf "{Symbol.h = %d; level = %d; kind = %s}" s.h s.level kind
 
 let emit n =
   let cuts=Array.init n (fun i -> Symbol.whole_level (Symbol.nat i)) in
