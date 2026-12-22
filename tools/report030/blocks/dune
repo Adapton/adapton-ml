@@ -1,0 +1,4 @@
+(executables
+ (names matrix quad)
+ (enabled_if (= %{profile} report030))
+ (libraries adapton incremental mtime.clock.os))

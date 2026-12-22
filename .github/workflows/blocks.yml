@@ -1,0 +1,37 @@
+name: Matrix and quadtree comparison
+on:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run the full matrix and quadtree grid instead of the cache control
+        type: boolean
+        default: true
+  pull_request:
+    paths: ['tools/report030/blocks/**', '.github/workflows/blocks.yml']
+permissions:
+  contents: read
+jobs:
+  replay:
+    strategy:
+      fail-fast: false
+      matrix:
+        client: ${{ fromJSON(inputs.full && '["matrix-A","matrix-B","quad-uniform-12345","quad-uniform-12346","quad-uniform-12347","quad-clustered-12345","quad-clustered-12346","quad-clustered-12347"]' || '["control-uniform-12345","control-uniform-12346","control-uniform-12347","control-clustered-12345","control-clustered-12346","control-clustered-12347"]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.2"
+      - shell: bash
+        run: |
+          opam install -y dune incremental.v0.17.0 mtime.2.2.0
+          opam exec -- dune build --profile report030 tools/report030/blocks/matrix.exe tools/report030/blocks/quad.exe
+          lscpu
+          ulimit -s 262144
+          export OCAMLRUNPARAM=l=64M
+          _build/default/tools/report030/blocks/matrix.exe 12345 128 A peer check > /dev/null
+          python3 tools/report030/blocks/run.py ${{ matrix.client }} | tee blocks.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blocks-${{ matrix.client }}
+          path: blocks.log
