@@ -3,7 +3,7 @@ import json
 import subprocess
 import sys
 
-clients = ['fresh', 'adapton', 'incremental']
+clients = ['fresh', 'adapton', 'incremental', 'structural']
 exe = '_build/default/tools/report030/demand/demand.exe'
 for demand in sys.argv[1:] or ['first', '10', '25', '50', '100']:
     for seed in range(12345, 12352):

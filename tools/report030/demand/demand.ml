@@ -111,8 +111,12 @@ let run peer =
   let vars=Array.make m None in
   let leaf i _ b=
    let v=I.Var.create b in vars.(i)<-Some(v,ref b);I.Var.watch v in
+  let cutoff_run node=
+   if Sys.argv.(3)="structural" then
+    I.set_cutoff node (I.Cutoff.of_compare Stdlib.compare);
+   node in
   let source i s b=let v=leaf i s b in fun bound->
-   I.map v ~f:(fun b->
+   cutoff_run (I.map v ~f:(fun b->
     if fraction=0 then First.filter_leaf(b,bound)
     else (
      let a=Array.copy b.base in
@@ -120,8 +124,8 @@ let run peer =
      let kept=Dynarray.create()in
      Array.iter(fun(s,x)->if x*n+Filter.slot s<fst bound then Dynarray.add_last kept(x,s))a;
      let items=Dynarray.to_array kept in
-     Array.stable_sort(fun(x,_) (y,_)->Int.compare x y)items;items)) in
-  let fork _ left right bound=I.map2 (left bound) (right bound) ~f:(First.join () ()) in
+     Array.stable_sort(fun(x,_) (y,_)->Int.compare x y)items;items))) in
+  let fork _ left right bound=cutoff_run (I.map2 (left bound) (right bound) ~f:(First.join () ())) in
   let build=input source fork 0 m in
   let take a=
    if Array.length a<rank then None else if fraction=100 || fraction=0 then Some a else (
@@ -143,4 +147,4 @@ let run peer =
    | None->let alt=Lazy.force backup in I.stabilize();Option.get(I.Observer.value_exn alt) in
   trial edit ask (Array.map(fun(x,s)->x*n+Filter.slot s)))
 let ()=match Sys.argv.(3)with
- |"fresh"->fresh()|"adapton"->run false|"incremental"->run true|s->invalid_arg s
+ |"fresh"->fresh()|"adapton"->run false|"incremental"|"structural"->run true|s->invalid_arg s
