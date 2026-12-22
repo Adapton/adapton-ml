@@ -7,7 +7,7 @@ from packed import pack
 
 variants=['bound','separate','packed']
 
-def build(source,t,c,diagnostic,specialize=None):
+def build(source,t,c,diagnostic,specialize=None,separate=None):
     d=t/(c+('-audit' if diagnostic else '-clock'))
     shutil.copytree(source,d,ignore=shutil.ignore_patterns('_build'))
     if diagnostic:
@@ -24,6 +24,7 @@ def build(source,t,c,diagnostic,specialize=None):
         inline(d)
     if c in ('packed','direct'): pack(d,blocks,change)
     if c=='direct': specialize(d/'src/engine.ml')
+    if c=='unrolled': separate(d/'src/engine.ml')
     binary=dune(d,exe)
     if specialize and not diagnostic:
         print('SIZE',c,(d/'src/engine.ml').stat().st_size,binary.stat().st_size,flush=True)
@@ -37,19 +38,23 @@ def check(binary,n,side,k):
         return a
     return [x+y for x,y in zip(read('WORK'),read('SIGNAL'))]
 
-def main(t,side,specialize=None):
+def main(t,side,specialize=None,separate=None):
     clients=variants if specialize is None else variants+['direct']
+    if separate is not None:
+        clients=['separate','unrolled','packed','direct']
     source=t/'source'
     source.mkdir()
     copy_tree(source)
     emit(source)
     prepare(source)
-    clean={c:build(source,t,c,False,specialize) for c in clients}
-    audit={c:build(source,t,c,True,specialize) for c in clients}
+    clean={c:build(source,t,c,False,specialize,separate) for c in clients}
+    audit={c:build(source,t,c,True,specialize,separate) for c in clients}
+    # The ordinary Adapton history needs a build without the fixed-width contract.
+    oracle=clean['bound'] if 'bound' in clean else build(source,t,'bound',False)
     for n in (128,512):
         for c in ['adapton']+clients:
             path=t/(c+'.json')
-            trial(clean.get(c,clean['bound']),n,side,12345,
+            trial(clean.get(c,oracle),n,side,12345,
                   'adapton' if c=='adapton' else 'bound','trace',path)
             assert path.stat().st_size>100
             run('cmp',t/'adapton.json',path)
@@ -57,7 +62,7 @@ def main(t,side,specialize=None):
         for seed in range(12345,12348):
             for c in clients:
                 a=check(audit[c],n,side,seed)
-                if c=='bound': baseline=a
+                if c==clients[0]: baseline=a
                 assert all(x[:4]+x[5:]==y[:4]+y[5:] for x,y in zip(a,baseline))
                 save(n,side,seed,c,-1,a)
             for rep in range(12):
