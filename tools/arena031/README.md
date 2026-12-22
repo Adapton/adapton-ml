@@ -1,0 +1,11 @@
+# Inline edges in fixed OCaml traces
+
+From a committed checkout run python3 tools/arena031/replay.py A and repeat with B using the dependencies in .github/workflows/arena.yml. This continues the trace layout comparison in tools/edges031 and uses the same polished K3 matrix program, generator and driver. All builds are disposable. No installed engine changes.
+
+* Bound uses the original trace builder with bound slots.
+* Separate repeats Both from the layout comparison, with exact trace widths and observations in individual edge objects.
+* Packed generates typed OCaml inline records. A two-read tile or four-operation branch reserves one record before its first access. Each position has its own id, source, target, action, observation, history reference and signal and liveness flags. Reverse readers store the owner number shifted left two bits plus the position. The owner directory has one entry per thunk and is charged to the opening. This design trades pointer chasing and object headers for decoding and field selection. Separate versus Packed isolates this representation change including its reader cost. The put description and observed application values remain ordinary references.
+
+This experiment takes inspiration from Figure 5.3 and section 5.8 of Matthew Hammer, Self-Adjusting Machines (2012). The generator knows the two body forms. There is no inference of fixed regions. The timed replay uses one graph, one dimension and no scratch copies or reshaping. It checks the exact owner count after timing, preserves edge order and rejects a width or target mismatch. History allocates fresh owners for new versions and outer actions, preserving earlier reader positions and logical edge IDs. Its growing directory is excluded from timings.
+
+For each side compare the complete serialized history of each variant to ordinary Adapton on the first seed at both dimensions. Separately check every result against the integer oracle and compare all work counters at every step. LINK records have the tools/report031 format. Diagnostic rows append signals, alignments, scanned readers, repair checks and reevaluations after allocated bytes. Use clean Timing builds for rotations 0 through 11. Each of the six possible orders occurs twice per seed.
