@@ -109,11 +109,13 @@ let fresh n src =
 
 (* One private memo table per binary join. Keep only the last argument
    pair per path. Reuse is safe because partial quadtrees are immutable. *)
+let same a b =
+ a==b || (client="structural" && Stdlib.compare a b=0)
 let cached compute =
  let table=Hashtbl.create 8 in
  let rec call path bit a b =
    match Hashtbl.find_opt table path with
-   | Some(x,y,r) when x==a && y==b -> r
+   | Some(x,y,r) when same x a && same y b -> r
    | _ -> let r=compute call path bit a b in
           Hashtbl.replace table path (a,b,r); r
  in call "" 15
@@ -167,6 +169,6 @@ let () =
    Replay.run clock 128 (fun i->edit schedule.(i)) ask verify in
  match client with
  | "adapton"->let f,g,_=incremental n src in trial (f,g) export
- | "peer"->trial (peer src) unpack
+ | "peer" | "structural"->trial (peer src) unpack
  | "fresh"->trial (fresh n src) Fun.id
  | _->invalid_arg client
