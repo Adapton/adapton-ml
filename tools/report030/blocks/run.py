@@ -4,7 +4,7 @@ import json
 import subprocess
 import sys
 
-kind = sys.argv[1]
+kind, *shard = sys.argv[1].split("-")
 sizes, cases = {
     'matrix': ([128, 256, 512], ['A', 'B']),
     'quad': ([100000, 200000, 300000, 500000, 1000000], ['uniform', 'clustered']),
@@ -12,6 +12,8 @@ sizes, cases = {
 clients = ['fresh', 'adapton', 'peer']
 exe = f'_build/default/tools/report030/blocks/{kind}.exe'
 for size, case, seed in itertools.product(sizes, cases, range(12345, 12348)):
+    if shard and (case != shard[0] or (len(shard)>1 and seed != int(shard[1]))):
+        continue
     for rep in range(-1, 3):
         for j in range(3):
             client = clients[(seed + j + rep) % 3]

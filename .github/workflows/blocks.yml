@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        client: [matrix, quad]
+        client: [matrix-A, matrix-B, quad-uniform-12345, quad-uniform-12346, quad-uniform-12347, quad-clustered-12345, quad-clustered-12346, quad-clustered-12347]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

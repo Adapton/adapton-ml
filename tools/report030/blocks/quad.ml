@@ -164,7 +164,7 @@ let () =
    let verify step answer =
      let omit=if step mod 2=1 then schedule.((step-1)/2) else -1 in
      assert(inspect answer=classify 15 (active(points,omit))) in
-   run clock 128 (fun i->edit schedule.(i)) ask verify in
+   Replay.run clock 128 (fun i->edit schedule.(i)) ask verify in
  match client with
  | "adapton"->let f,g,_=incremental n src in trial (f,g) export
  | "peer"->trial (peer src) unpack
