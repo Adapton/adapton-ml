@@ -46,7 +46,7 @@ def pack(d):
       let i=ref 0 and j=ref 0 in
       Array.init (m+n)(fun _->
        if !j=n || (!i<m && a.(!i)<=b.(!j)) then (incr i;a.(!i-1))
-       else (incr j;b.(!j-1))))''')
+       else (incr j;b.(!j-1)))))''')
     change(d,'let key i=let x,s=a.(i)in x*n+Filter.slot s in','let key i=a.(i) in')
     change(d,'trial edit ask (Array.map(fun(x,s)->x*n+Filter.slot s))','trial edit ask Fun.id')
 
