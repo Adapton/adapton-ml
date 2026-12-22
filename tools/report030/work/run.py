@@ -89,7 +89,7 @@ let same_value (a : value) (b : value) = incr checks;''')
   ts.(i)<-''')
 
 def build(t):
-    run('opam','exec','--','dune','build','--profile','report030','tools/report030/demand/demand.exe',cwd=t)
+    run('opam','exec','--','dune','build','--root',str(t),'--profile','report030','tools/report030/demand/demand.exe',cwd=root)
     return t/'_build/default/tools/report030/demand/demand.exe'
 
 with tempfile.TemporaryDirectory() as tmp:
