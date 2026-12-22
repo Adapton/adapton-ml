@@ -1,4 +1,21 @@
-# Report 030 · OCaml
+# Report 030 · Polished OCaml clients
+
+Run the following from the repository root with OCaml 5.2 and Python 3.
+
+```sh
+opam install dune incremental.v0.17.0 mtime.2.2.0
+opam exec -- dune build --profile report030 tools/report030/polished/{single,scope,reversal}.exe
+python3 tools/report030/polished/run.py
+```
+
+The [driver](polished/run.py) checks every answer before timing. It reports cumulative CPU microseconds, including setup at zero and one indexed edit and one full demand thereafter. Each log row gives the schedule, size, spelling count (zero for reversal), seed, round, client and 129 timestamps. The peer is Jane Street Incremental. Timing mode disables Adapton counts and history.
+
+* [Single spelling](polished/single.ml) and [eight spellings](polished/scope.ml) carry forward Report 026 scope.ml and multi.ml from adapton-reports 4316da29. General uses a depth-one trie and Bespoke publishes direct exports. Both share the scanner with Fresh and Incremental. K9, three seeds, four rotating orders. The additional 100K schedule sets SCOPE_EDITS=reach to rank binders by later-chunk uses. Only edit selection changes.
+* [Reversal](polished/reversal.ml) carries forward Report 022 study/reverse.ml at the same revision. Each method reverses the same K10 chunks, including an optional missing slot. Three seeds and three rotating orders. The check pass compares item identities, names and lengths.
+
+For a single trace run `_build/default/tools/report030/polished/scope.exe check 50000 9 17 general 8`. The historical graph driver below remains available for reproduction.
+
+## Earlier plan experiment
 
 From the repository root run `opam install dune incremental mtime` and
 `opam exec -- dune build --profile report030 tools/report030/trial.exe`.
