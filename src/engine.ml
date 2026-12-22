@@ -220,7 +220,7 @@ type graph = {
   mutable edges : int;  (** live edges *)
 }
 
-let fresh_graph () = { slots = ST.create 128; nodes = 0; edges = 0 }
+let fresh_graph () = { slots = ST.create 256; nodes = 0; edges = 0 }
 let g = ref (fresh_graph ())
 
 (* the slot named [id]; [nowhere], whose node is [N_none], when there is none *)
@@ -237,6 +237,18 @@ let slot_of id =
 
 (* The running thunks' edges so far, as a stack: each frame's edges from its [fstart] to the top, the innermost
    frame's last. A thunk's trace is copied out of it when its evaluation ends (no list of edges built and reversed). *)
+(* Empty buffer entries never retain an application edge. *)
+let detached =
+  {
+    id = 0;
+    source = nowhere;
+    target = nowhere;
+    action = Forcing [];
+    hist = no_hist;
+    signaled = false;
+    live = false;
+  }
+
 let trace_buf : edge array ref = ref [||]
 let trace_len = ref 0
 
@@ -257,18 +269,21 @@ let push_signal s =
 
 let trace_push (x : edge) =
   if !trace_len = Array.length !trace_buf then begin
-    let a = Array.make (max 256 (2 * !trace_len)) x in
+    let a = Array.make (max 64 (2 * !trace_len)) detached in
     Array.blit !trace_buf 0 a 0 !trace_len;
     trace_buf := a
   end;
   !trace_buf.(!trace_len) <- x;
   incr trace_len
 
+let clear_trace start =
+  Array.fill !trace_buf start (!trace_len - start) detached;
+  trace_len := start
+
 (* the edges from [start] up, as a trace, popped *)
 let trace_pop start =
   let t = Array.sub !trace_buf start (!trace_len - start) in
-  Array.fill !trace_buf start (!trace_len - start) (Obj.magic 0);
-  trace_len := start;
+  clear_trace start;
   t
 
 (* Reuse the old array only if each access reclaimed exactly the same edge.
@@ -280,8 +295,7 @@ let rec identical_edges old start i =
 let finish_trace f =
   let n = !trace_len - f.fstart in
   if n = Array.length f.old && f.opos = n && identical_edges f.old f.fstart 0 then begin
-    Array.fill !trace_buf f.fstart n (Obj.magic 0);
-    trace_len := f.fstart;
+    clear_trace f.fstart;
     f.old
   end else trace_pop f.fstart
 
@@ -308,10 +322,10 @@ let readers_iter f (s : slot) =
     if x.live then f x
   done
 
-let readers_exists f (s : slot) =
-  let a = s.readers and n = s.nreaders in
-  let rec go i = i < n && ((a.(i).live && f a.(i)) || go (i + 1)) in
-  go 0
+let rec reader_from f a n i =
+  i < n && ((a.(i).live && f a.(i)) || reader_from f a n (i + 1))
+
+let readers_exists f (s : slot) = reader_from f s.readers s.nreaders 0
 
 (* drop the removed readers once they are half (in order: what is left stays in the order made) *)
 let readers_compact (s : slot) =
@@ -402,7 +416,7 @@ let count_vector_v8 () =
     read: the history is the abstract one this run could have logged. *)
 let time_begin (label : string) =
   if !e.history_on then ev (History.Time_begin label);
-  span_open := (label, !clock (), (if !e.history_on || !counting then count_vector () else [||])) :: !span_open
+  span_open := (label, !clock (), (if !counting then count_vector () else [||])) :: !span_open
 
 (** The span named [label], the innermost open one, ends (Fumola: [A.timeEnd]). Its [timeEnd] event carries what
     the engine counted within the span (zeros in Timing mode, which counts nothing). *)
@@ -430,6 +444,7 @@ let take_spans () =
   let d = Stdlib.List.rev !span_done in
   span_done := [];
   d
+(* Shared only while history is disabled. *)
 let no_id : History.node_id = { space = None; meta_time = 0 }
 let node_id name : History.node_id = { space = Some name; meta_time = version name }
 let show_body b = History.show b.arg
@@ -535,17 +550,6 @@ let reusable (f : frame) (target : slot) =
    them in. A force there runs on [detached], an edge in no trace and no slot's readers (not live: nothing updates
    it). History mode keeps every top-level edge, as Fumola's does. *)
 let observing () = !e.stack = [] && not !e.history_on
-
-let detached =
-  {
-    id = 0;
-    source = nowhere;
-    target = nowhere;
-    action = Forcing [];
-    hist = no_hist;
-    signaled = false;
-    live = false;
-  }
 
 (* a new edge from the running thunk (or, in history mode, the top level) to [target], recorded in the history as
    made *)
@@ -826,6 +830,7 @@ let thunk_of (s : slot) =
    one of its edges, by that edge ([repairing]), as Fumola's force_begin. The meta-time ticks. A cached result whose
    trace holds no signaled edge is the answer (ForceBegin with its meta-time, then ForceEnd); one whose trace does is
    repaired first (RepairBegin); no result, the thunk is evaluated (ForceBegin as a miss). *)
+(* [detached] also marks a normal demand, avoiding a Some allocation per repair check. *)
 let rec force_inner repairing proj (s : slot) (t : thunk_node) : value =
   !e.meta <- !e.meta + 1;
   let m = !e.meta in
@@ -869,14 +874,14 @@ let rec force_inner repairing proj (s : slot) (t : thunk_node) : value =
    that signals an edge it already passed walks again (Nominal Adapton's all-clean-out). All aligned: the cached result
    stands (RepairEnd aligned, ForceEnd). One not: the old trace leaves the graph (RemoveEdge), the meta-time ticks, and
    a new version is evaluated (AddNode, RepairEnd re-evaluated) on the same demand edge. *)
-and walk trace i =
-    if i = Array.length trace then
-      (* An allocation during a recursive repair may have signaled a prior edge. *)
-      (not (any_signaled trace) || walk trace 0)
-    else
+and repair_trace trace i =
+  if i = Array.length trace then
+    (* An allocation during a recursive repair may have signaled a prior edge. *)
+    (not (any_signaled trace) || repair_trace trace 0)
+  else
     let (edge : edge) = trace.(i) in
     if not edge.live then false
-    else if not edge.signaled then walk trace (i + 1)
+    else if not edge.signaled then repair_trace trace (i + 1)
     else
       let holds =
         if !counting then st.repair_checks <- st.repair_checks + 1;
@@ -901,11 +906,11 @@ and walk trace i =
       holds
       && begin
            set_signaled edge false;
-           walk trace (i + 1)
+           repair_trace trace (i + 1)
          end
 
 and repair (s : slot) (nid : History.node_id) (demand : edge) trace : value =
-  if walk trace 0 then begin
+  if repair_trace trace 0 then begin
     if !counting then st.aligned_repairs <- st.aligned_repairs + 1;
     (if !e.history_on then ev (History.Repair_end (nid, Aligned)));
     (if !e.history_on then ev (History.Force_end demand.id));
@@ -949,7 +954,10 @@ and evaluate (s : slot) (demand : edge) : value =
       t.trace
     end
   in
-  let frame = { node = s; version = (if !e.history_on then version s.name else 0); meta_begin = !e.meta; fstart = !trace_len; saved_space = !e.space; old; opos = 0 } in
+  let frame =
+    { node = s; version = (if !e.history_on then version s.name else 0);
+      meta_begin = !e.meta; fstart = !trace_len; saved_space = !e.space; old; opos = 0 }
+  in
   s.active <- true;
   !e.stack <- frame :: !e.stack;
   !e.space <- t.space;
@@ -961,7 +969,7 @@ and evaluate (s : slot) (demand : edge) : value =
           f.node.active <- false;
           !e.stack <- rest;
           !e.space <- f.saved_space;
-          ignore (trace_pop f.fstart);
+          clear_trace f.fstart;
           unpend f.old
       | [] -> ());
       raise ex
