@@ -9,3 +9,9 @@ The build runs emit.ml before compiling the matrix clients. It knows dimensions 
 Input generation, executable loading and offline generation precede timing. Count input packing, schedule preparation, graph binding and first demand in opening cost. Each LINK row gives size, side, seed, client, rotation and payload. Rotation -1 holds 33 diagnostics of slot lookups, reclaimed edges, new edges, constructed symbols and allocated bytes. Check all entries after reading the counters. Clean rotations hold preparation ns and binding ns followed by 33 cumulative ns readings from before preparation. Ordinary Adapton creates most of its graph on first demand. Each client takes every starting position. Compare methods within the same job.
 
 Compare all three serialized Adapton histories at the first seed per size and side. Check work and answers in a separate run. Do not infer elapsed time from the diagnostic build. The temporary engine is strictly for this fixed workload.
+
+## Repeating an unchanged child put
+
+Fixed specializes Bound's matched put. A private body token and space must still match the installed thunk. A miss runs full installation. An equal but independently installed body can miss safely. Each hit reuses the prepared Put action, advances meta-time and records the allocation edge before forcing, even for a dirty child. Dropping the edge could lose a later signal to the parent. Neither a fixed shape nor a matching body says the result is clean.
+
+For the additional paired test use rotations 10 through 19 only. Bound and Fixed alternate first position by seed and repetition. Include preparation of the reusable witness in opening cost. Fixed diagnostic rows append matched shortcuts and full installations. Check that every opening child takes the full path and every edit uses only hits. Compare Fixed histories to ordinary Adapton on the same first seed. The original five-way timing rotations remain separate.

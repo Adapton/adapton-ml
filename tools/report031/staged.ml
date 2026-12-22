@@ -15,7 +15,7 @@ let staged_product direct =
         (fun _ -> Branch(left_child(),right_child()))
   and link (name,arg,shape) =
     let f=body shape in
-    if direct then bind_memo name f arg else fun () -> memo name f arg in
+    if client="fixed" then bind_fixed name f arg else if direct then bind_memo name f arg else fun () -> memo name f arg in
   let name,arg,shape=tree in
   let root=thunk name (body shape) arg in
   (fun h v -> put (if side="A" then a.(h) else b.(h)) v),
