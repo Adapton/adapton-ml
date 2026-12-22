@@ -1,0 +1,4 @@
+(executables
+ (names scope single reversal)
+ (enabled_if (= %{profile} report030))
+ (libraries adapton incremental))
