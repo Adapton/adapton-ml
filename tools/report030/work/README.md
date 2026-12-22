@@ -1,0 +1,5 @@
+# Merge work at 10% demand
+
+Use the dependencies in ../demand and run python3 tools/report030/work/run.py from a committed checkout. The script builds disposable git archives of HEAD. The original binary and a packed-integer Incremental control are saved before adding probes. All four clients rotate in the clean timing pass. The packed control keeps stable sorting and the same merge loop, encoding the key and original slot in one integer.
+
+Each check row has 128 records after setup. Fields give edited slot, merge calls (one lazy chunk or one map join), items emitted into new merge runs, items copied at publication, input slots in reevaluated leaves, run cutoff tests, equal cutoffs, Adapton value comparisons including thunk arguments, and OCaml allocated bytes corrected for the empty probe. Exclude the oracle, logging and preparation. Counts describe logical output items, excluding intermediate list construction and sort scratch. Count equality decisions, not elements traversed inside a comparison. The physical cutoff probe uses the same identity rule as the default. Check every result against a full sort.
