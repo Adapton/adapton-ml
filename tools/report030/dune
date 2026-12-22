@@ -1,4 +1,10 @@
 (executable
  (name trial)
+ (modules trial)
+ (enabled_if (= %{profile} report030))
+ (libraries adapton incremental mtime.clock.os))
+(executable
+ (name probe)
+ (modules probe)
  (enabled_if (= %{profile} report030))
  (libraries adapton incremental mtime.clock.os))
