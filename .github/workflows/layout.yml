@@ -1,0 +1,30 @@
+name: Matrix trace layouts
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['tools/edges031/**', '.github/workflows/layout.yml']
+permissions:
+  contents: read
+jobs:
+  count:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [A, B]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.2"
+      - shell: bash
+        run: |
+          opam install -y dune incremental.v0.17.0 mtime.2.2.0
+          lscpu
+          ulimit -s 262144
+          export OCAMLRUNPARAM=l=64M
+          python3 tools/edges031/layout.py ${{ matrix.side }} | tee layout.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: layout-${{ matrix.side }}
+          path: layout.log
