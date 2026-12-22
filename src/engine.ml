@@ -220,7 +220,7 @@ type graph = {
   mutable edges : int;  (** live edges *)
 }
 
-let fresh_graph () = { slots = ST.create 256; nodes = 0; edges = 0 }
+let fresh_graph () = { slots = ST.create 4096; nodes = 0; edges = 0 }
 let g = ref (fresh_graph ())
 
 (* the slot named [id]; [nowhere], whose node is [N_none], when there is none *)

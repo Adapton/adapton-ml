@@ -27,6 +27,6 @@ directory using the following commands.
 
 ```sh
 trial=_build/default/tools/report030/trial.exe
-PYTHONPATH=standard/tools:reports/reports/030/study python3 candidate/tools/report030/compare.py \
+PYTHONPATH=standard/tools:reports/reports/030/study python3 candidate/tools/report030/compare_engines.py \
   baseline/$trial candidate/$trial times.json
 ```
