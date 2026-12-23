@@ -39,7 +39,7 @@ def variant(method):
     return s
 
 
-def main(width, kind, policy):
+def main(width, kind, policy, clients=clients, variant=variant, compare_counts=False):
     import json
     import shutil
     import subprocess as sp
@@ -54,9 +54,9 @@ def main(width, kind, policy):
     for env, prefix, mode, lib in [('chrome', browser, 'js', 'js_of_ocaml'),
                                    ('native', native, 'exe', 'mtime.clock.os')]:
         for method in clients:
-            name = env + ('stock' if method == 'peer' else method)
+            name = env + ('stock' if method == 'peer' and not compare_counts else method)
             paths[env, method] = directory / (name + ('.bc.js' if env == 'chrome' else '.exe'))
-            if method == 'peer':
+            if method == 'peer' and not compare_counts:
                 continue
             (work / (name+'.ml')).write_text(prefix + variant(method))
             rules.append(f'(executable (name {name}) (modules {name}) (modes {mode}) (libraries adapton incremental {lib}))')
@@ -86,15 +86,24 @@ def main(width, kind, policy):
 
         for seed in (17, 42, 73):
             key = [width, kind, policy, seed]
-            reference = None
+            reference = counters = None
             for method in clients:
                 for env in ('chrome', 'native'):
                     checked = run(env, method, 'check')
+                    if compare_counts and not method.endswith('peer'):
+                        checked, counts = checked.split('#')
+                        if counters is None:
+                            counters = counts
+                        assert counters == counts, (seed, method, env, 'engine counts')
                     if reference is None:
                         reference = checked
                     assert checked == reference, (seed, method, env)
             work = [list(map(int, x.split(','))) for x in reference.split('|')[1].rstrip(';').split(';')]
             assert len(work) == 129 and work[0][1] == 50000
+            if compare_counts:
+                rows = [list(map(int,x.split(','))) for x in counters.rstrip(';').split(';')]
+                assert len(rows) == 129 and all(len(row)==11 for row in rows)
+                print('COUNTS', json.dumps(key+[rows], separators=(',', ':')))
             print('WORK', json.dumps(key+[work], separators=(',', ':')))
             for rep in range(len(clients)):
                 for env in (['chrome','native'] if (rep+seed)%2 else ['native','chrome']):
