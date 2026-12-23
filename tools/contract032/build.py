@@ -11,9 +11,10 @@ def cut(s,a,b):
 def read(f):
     return (source/(f+'.ml')).read_text()
 clients = {}
+clients['single']=cut(read('polished/single'),'module I =','let ()=\n assert').replace('if Sys.argv.(5)="peer" then peer() else ','')
 clients['scope']=cut(read('polished/scope'),'module I =','let ()=\n assert').replace('| "peer"->peer()','')
 clients['reversal']=cut(read('polished/reversal'),'module I =','let trial').replace('if Sys.argv.(5)="peer" then peer else ','')
-clients['demand']=read('demand/demand').replace('module I=Incremental.Make ()','').split(' else (\n  let top=max_int')[0]+' else assert false\nlet ()=run false\n'
+clients['demand']=read('demand/demand').replace('module I=Incremental.Make ()','').split(' else (\n  let top=max_int')[0]+' else assert false\nlet ()=if Sys.argv.(3)="fresh" then fresh() else run false\n'
 h=read('quickhull/hull').replace('module I = Incremental.Make ()','')
 h=cut(h,'let incremental ()','(* Driver layer')
 clients['hull']=cut(h,'let run_incremental','let run_adapton').replace('trial run_incremental','assert false')
