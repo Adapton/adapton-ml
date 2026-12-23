@@ -68,7 +68,7 @@ def main():
             def run(env, method, mode):
                 args = [mode, '50000', '9', str(seed), method, str(width)]
                 if env == 'native':
-                    return sp.check_output([folder/f'native{width}', *args], text=True).strip()
+                    return sp.check_output([folder/f'native{width}.exe', *args], text=True).strip()
                 page = chrome.new_page()
                 try:
                     page.on('pageerror', lambda err: print('ERROR', err))
