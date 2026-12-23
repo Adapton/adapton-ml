@@ -101,6 +101,28 @@ let fraction=match Sys.argv.(2) with "first"->0 | s->int_of_string s
 let k=if fraction=0 then 10 else 9
 let rank=max 1 (n*fraction/100)
 type leaf = {base:int LT.chunk; updates:(int * int) list}
+(* The list is newest first. A stable ordering preserves that priority
+   for repeated writes. Unchanged spans share their original pairs. *)
+let iter_leaf b emit =
+  let span lo hi =
+    for j=lo to hi-1 do emit j b.base.(j) done in
+  let rec visit lo = function
+    | [] -> span lo (Array.length b.base)
+    | (j,_)::tail when j < lo -> visit lo tail
+    | (j,x)::tail ->
+        span lo j;
+        emit j (fst b.base.(j),x);
+        visit (j+1) tail in
+  match b.updates with
+  | [] -> Array.iteri emit b.base
+  | updates -> visit 0 (Stdlib.List.stable_sort (fun (i,_) (j,_) -> Int.compare i j) updates)
+
+let moved_head head b =
+  LT.boundary k head &&
+  match Stdlib.List.assoc_opt 0 b.updates with
+  | Some x -> x <> snd b.base.(0)
+  | None -> false
+
 (* Select the requested item by median-of-three partitioning. Keys include
    original position, so there are no ties during selection. *)
 let rec select a k l h =
@@ -132,13 +154,8 @@ module First=struct
 let slot s=match s.Symbol.kind with Symbol.Nat i->i | _->assert false
 let before (v,s) (w,t)=v<w || (v=w && slot s<slot t)
 let filter_leaf (b,(w,t)) =
- let a=match b.updates with
- | []->b.base
- | edits->
-    let a=Array.copy b.base in
-    Stdlib.List.iter(fun (j,x)->a.(j)<-fst a.(j),x)(Stdlib.List.rev edits);a in
  let kept=Dynarray.create() in
- Array.iter(fun(s,v)->if v<w || (v=w && slot s<slot t)then Dynarray.add_last kept (v,s))a;
+ iter_leaf b (fun _ (s,v)->if v<w || (v=w && slot s<slot t)then Dynarray.add_last kept (v,s));
  let v=Dynarray.to_array kept in
  Array.stable_sort(fun (x,_) (y,_)->Int.compare x y)v;v
 let leaf (_,limit) s b=memo(Symbol.tag s "leafSort")filter_leaf(b,limit)
@@ -162,23 +179,18 @@ let slot s=match s.Symbol.kind with Symbol.Nat i->i-1 | _->assert false
 let key x=if x<0 then lnot x else x
 let le x y=key x<=key y
 let materialize (head,b,nil,stop) =
- let a=match b.updates with
- | []->b.base
- | edits->
-    let a=Array.copy b.base in
-    Stdlib.List.iter(fun (j,x)->a.(j)<-fst a.(j),x)(Stdlib.List.rev edits);a in
- let moved=LT.boundary k head && snd a.(0)<>snd b.base.(0) in
+ let moved=moved_head head b in
  let kept=Dynarray.create() in
  let start=slot head in
  if moved && snd b.base.(0)*n+start<stop then
    Dynarray.add_last kept (head,lnot(snd b.base.(0)));
- Array.iteri(fun j ((s,x) as item)->
+ iter_leaf b (fun j ((s,x) as item)->
    if x*n+start+j<stop then
     if moved && j=0 then (
      let rec below i=let u=Symbol.call head (Symbol.nat i)in
       if LT.boundary k u then below(i+1)else u in
      Dynarray.add_last kept (below 1,x))
-    else Dynarray.add_last kept item)a;
+    else Dynarray.add_last kept item);
  if Dynarray.length kept=0 then None else T.leaf_sort(head,Dynarray.to_array kept,nil,le)
 let sort_leaf stop head b =
  memo (Symbol.call (Symbol.text "chunkSort") head) materialize (head,b,thunk_at LT.nil_name,stop)
@@ -194,20 +206,22 @@ let sort (stop,t) =
 end
 module Full=struct
 let materialize (head,b,nil,le) =
- let a=match b.updates with
- | []->b.base
- | edits->
-    let a=Array.copy b.base in
-    Stdlib.List.iter(fun (j,x)->a.(j)<-fst a.(j),x)(Stdlib.List.rev edits);
-    a in
- let a=if a!=b.base && LT.boundary k head && snd a.(0)<>snd b.base.(0) then (
-   (* The cut stays with the initial key. Only its live item moves. *)
-   let rec below i=let u=Symbol.call head (Symbol.nat i)in
-    if LT.boundary k u then below(i+1)else u in
-   a.(0)<-below 1,snd a.(0);
-   Array.append [|head,lnot(snd b.base.(0))|] a)
-  else a in
- T.leaf_sort (head,a,nil,le)
+ if b.updates=[] then T.leaf_sort (head,b.base,nil,le)
+ else (
+   (* Write directly into the array the stable sort already needs. *)
+   let offset=if moved_head head b then 1 else 0 in
+   let len=Array.length b.base + offset in
+   let keyed=Array.make len (lnot (snd b.base.(0)),head) in
+   let rec below i=let u=Symbol.call head (Symbol.nat i) in
+     if LT.boundary k u then below (i+1) else u in
+   let first=if offset=1 then below 1 else fst b.base.(0) in
+   iter_leaf b (fun j (s,x) ->
+     let name=if j=0 then first else s in
+     keyed.(j+offset)<-(x,name));
+   Counters.add "chunkElements" len;
+   Counters.inc "chunks";
+   T.sort_by_le le keyed;
+   Some T.{chunk=keyed;name=head;next=nil})
 let sort_leaf (_,le) head b =
  memo (Symbol.call (Symbol.text "chunkSort") head) materialize (head,b,thunk_at LT.nil_name,le)
 let key x=if x<0 then lnot x else x
