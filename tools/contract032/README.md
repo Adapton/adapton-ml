@@ -65,7 +65,7 @@ reverses these changes in its disposable control builds. For the isolated
 installed-node trial use revision d622851d1ff5a3aaa4e852bb9760c500e97adcbe.
 
 With a full git checkout, OCaml 5.2, dune, incremental.v0.17.0 and mtime.2.2.0,
-run python3 tools/report030/integrated.py sort10 from a committed tree.
+run opam exec -- python3 tools/report030/integrated.py sort10 from a committed tree.
 Other groups are sortfirst, sort25, sort50, sort100, geometry, scope and matrix.
 Before uses f8738a0, preceding the input overlay. Current, Fresh and peers
 use HEAD. Each seed checks every answer before cyclic timing rotations.

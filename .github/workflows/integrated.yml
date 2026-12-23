@@ -25,7 +25,7 @@ jobs:
           lscpu
           ulimit -s 262144
           export OCAMLRUNPARAM=l=64M
-          python3 tools/report030/integrated.py ${{ matrix.case }} | tee paired.log
+          opam exec -- python3 tools/report030/integrated.py ${{ matrix.case }} | tee paired.log
       - uses: actions/upload-artifact@v4
         with:
           name: paired-${{ matrix.case }}

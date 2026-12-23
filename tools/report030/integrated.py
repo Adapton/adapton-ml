@@ -73,7 +73,7 @@ def run(group,folder):
             if memory:
                 for f in {t.replace('matrix.exe','replay.exe').replace('quad.exe','replay.exe') for t in targets}:
                     instrument((path/f).with_suffix('.ml'))
-            sp.run(['opam','exec','--','dune','build','--profile','report030',*targets],cwd=path,check=True)
+            sp.run(['dune','build','--profile','report030',*targets],cwd=path,check=True)
         for tag,exe,cmd,client,peers in cases:
             methods=['before','current','fresh']+peers
             seeds=range(12345,12352) if tag.startswith('sort') else ([17,42,73] if client in ['general','bespoke'] else range(12345,12348))
