@@ -32,3 +32,46 @@ CROSS gives the first demand from which split stays strictly ahead of
 the named baseline through edit 32 (0 means opening, 33 means never).
 SESSION gives the median over seeds of the final cumulative CPU times
 in Fresh, fixed, split order.
+
+## Splitting SCCs after arbitrary copy deletions
+
+Run `python3 scc.py` after building as above. To select a size and
+workloads, run e.g. `python3 scc.py 32768 ladder mixed ring`. Use sizes
+divisible by 64 and at least 256. Use the same stack settings as scale.py.
+The optional final driver argument `scc` selects this strategy. It uses
+one Adapton thunk per strongly connected component, independent of K6.
+
+Each SCC shares a site set. Start with Tarjan on the complete dependency
+graph. Deleting an edge between SCCs changes only the receiving component's
+incoming copies. Deleting an internal edge can only split its old SCC.
+Rerun Tarjan on that induced subgraph, ignoring all deletions to date.
+If the SCC stays intact, every member is still reachable from every other
+member, so the existing result and incoming dependencies remain valid.
+
+Name each component by its minimum vertex. One child retains the old name.
+Use reverse edges to find consumers of moved vertices and republish their
+incoming component IDs, even when the site sets happen to be equal.
+The driver maintains the mutable partition. Thunks see immutable member
+lists and predecessor IDs. A balanced tree demands groups of up to 64
+component IDs, with membership lists and one site set per component.
+As with K6, the timer charges construction, edits and demand of the full
+tree. Expanding it to one row per variable is outside timing. There is
+no engine reset between edits. Insertions and SCC merges are out of scope.
+
+The ladder has 64 interleaved rings connected in both directions along
+a path. Each deletion removes one reverse link. The redundant variant
+keeps a second reverse link. Mixed uses small rings with random chords
+and one-way bridges. The single ring exposes the cost of singleton thunks.
+
+At each demand the driver compares site sets with per-allocation reachability
+and the partition with a separate full Kosaraju traversal. In SCC mode
+columns 9 and 10 (one-based) give component count and vertices scanned by
+Tarjan for this demand. Column 7 counts vertices in evaluated component
+bodies in the count build. These counters omit work such as rebuilding
+incoming lists, which is included in timings.
+
+Each SCC summary gives shape, size, initial and final component counts,
+vertices scanned and vertices evaluated across edits, then cumulative
+CPU microseconds including opening for Fresh, fixed K6 and dynamic SCC.
+The ring adds the specialized rebuild as a fourth time. Each field is
+the median over three seeds, with seven timing runs per seed and strategy.
