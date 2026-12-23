@@ -11,6 +11,8 @@ let index_of u=if reverse then n-1-u else u
 let inc = k > 0
 let split = Array.length Sys.argv > 7 && Sys.argv.(7)="split"
 let () = if split then assert (sites && shape="ring" && inc)
+let dynamic = Array.length Sys.argv > 7 && Sys.argv.(7)="scc"
+let () = if dynamic then assert (sites && inc)
 let rng = Random.State.make [|seed|]
 let draw m = Random.State.int rng m
 let raw = ref []
@@ -33,6 +35,25 @@ let () =
       edge (i+1) (i+3); edge (i+2) (i+3);
       edge ~edit:(shape<>"arm") i (i+3);
       if i+4<n then edge (i+3) (i+4)
+    done
+  | "mixed" ->
+    (* Random chords can preserve a cycle after a ring edge disappears. *)
+    assert (n mod 32 = 0);
+    for j=0 to n/32-1 do
+      let a=32*j in
+      ring a 32 true;
+      for x=0 to 31 do edge ~edit:true (a+x) (a+(x+2+draw 30) mod 32) done;
+      if a>0 then edge ~edit:true (a-1) a
+    done
+  | "ladder" | "redundant" ->
+    (* Interleave the vertex IDs of 64 rings. Bidirectional links
+       connect adjacent rings. Each editable link points to the left. *)
+    assert (n mod 64 = 0 && n >= 256);
+    for j=0 to n-1 do edge j ((j+64) mod n) done;
+    for j=1 to 63 do
+      edge (j-1) j;
+      edge ~edit:true j (j-1);
+      if shape="redundant" then edge (j+64) (j+63)
     done
   | "rings" -> for t=0 to n/16-1 do ring (16*t) 16 true done
   | "ring" -> ring 0 n true
@@ -107,6 +128,7 @@ let solve index_of low high disabled outside =
   for u=low to high-1 do if index.(u-low)<0 then visit u done;
   rows
 type tree = Leaf of int * int array array | Branch of tree * tree
+          | Groups of (int list * int array) list
 let plain () =
   let omit = ref 0 in
   (fun i -> omit:= !omit lor (1 lsl i)), (fun () -> Leaf(0,solve index_of 0 n !omit (fun _ -> assert false))),1,n
@@ -173,10 +195,115 @@ let open_ring () =
   reset ();
   incremental rotated
 
+(* Local SCC maintenance in dependency orientation. A deletion can only
+   refine the old partition. Use the minimum vertex as a stable name. *)
+let scanned = ref 0
+let dynamic_scc () =
+  let owner = Array.make n 0 and members = Array.make n [] in
+  let disabled = ref 0 and components = ref 1 in
+  let index = Array.make n (-1) and low = Array.make n 0 in
+  let active = Array.make n false and stack = Stack.create () in
+  let live mask = mask land !disabled = 0 in
+  let partition id vertices =
+    List.iter (fun u -> index.(u) <- -1) vertices;
+    let next = ref 0 and parts = ref [] in
+    let rec visit u =
+      index.(u) <- !next;
+      low.(u) <- !next;
+      incr next;
+      Stack.push u stack;
+      active.(u) <- true;
+      List.iter (fun (v,b) ->
+        if owner.(v) = id && live b then (
+          if index.(v) < 0 then (
+            visit v;
+            low.(u) <- min low.(u) low.(v))
+          else if active.(v) then low.(u) <- min low.(u) index.(v)
+        )) !graph.(u);
+      if index.(u) = low.(u) then (
+        let rec pop name acc =
+          let v = Stack.pop stack in
+          active.(v) <- false;
+          let name = min name v and acc = v::acc in
+          if v = u then name,acc else pop name acc in
+        parts := pop u [] :: !parts)
+    in
+    List.iter (fun u -> if index.(u) < 0 then visit u) vertices;
+    scanned := !scanned + !next;
+    !parts
+  in
+  let name i tag = Symbol.tag (Symbol.nat i) tag in
+  let consumers = Array.make n [] in
+  Array.iteri (fun u edges ->
+    List.iter (fun (v,b) -> consumers.(v) <- (u,b)::consumers.(v)) edges) !graph;
+  let buckets = Array.make ((n+63)/64) [] in
+  let ids = Array.mapi (fun i xs -> cell (name i "ids") xs) buckets in
+  let output i = thunk_at (name i "sites") in
+  (* Each thunk receives an immutable snapshot of its incoming copies.
+     Mutable ownership and reverse edges are used only by the driver. *)
+  let evaluate (vertices, predecessors) =
+    let bits = Array.make words 0 in
+    List.iter (fun u ->
+      if mode="count" then incr visited;
+      let x = index_of u in
+      if x mod 16 = 0 then add bits (x/16)) vertices;
+    List.iter (fun id -> union bits (snd (force (output id)))) predecessors;
+    vertices,bits
+  in
+  let publish id =
+    let preds = List.fold_left (fun acc u ->
+      List.fold_left (fun acc (v,b) ->
+        if owner.(v) <> id && live b then owner.(v)::acc else acc)
+        acc !graph.(u)) [] members.(id) in
+    ignore (thunk (name id "sites") evaluate (members.(id),preds))
+  in
+  let install parts =
+    let dirty = Hashtbl.create 16 and touched = Hashtbl.create 8 in
+    List.iter (fun (id,vs) ->
+      if members.(id) = [] then (
+        let i = id/64 in
+        buckets.(i) <- id :: buckets.(i);
+        Hashtbl.replace touched i ());
+      members.(id) <- vs;
+      Hashtbl.replace dirty id ();
+      List.iter (fun v ->
+        if owner.(v) <> id then (
+          (* During a split an internal consumer still has either the old
+             name (retained by one child) or one of the new names. *)
+          List.iter (fun (u,b) ->
+            if live b then Hashtbl.replace dirty owner.(u) ()) consumers.(v);
+          owner.(v) <- id)) vs) parts;
+    Hashtbl.iter (fun id () -> publish id) dirty;
+    Hashtbl.iter (fun i () -> put ids.(i) buckets.(i)) touched;
+    components := !components + List.length parts - 1
+  in
+  install (partition 0 (List.init n Fun.id));
+  let submit i =
+    let x,y = edits.(i) in
+    let id = owner.(index_of y) in
+    disabled := !disabled lor (1 lsl i);
+    if owner.(index_of x) <> id then publish id
+    else match partition id members.(id) with
+      | [_] -> () (* Same reachability and external dependencies. *)
+      | parts -> install parts
+  in
+  let rec demand (l,h) =
+    if h-l = 1 then
+      Groups (List.map (fun id -> force (output id)) (get ids.(l)))
+    else
+      let m = (l+h)/2 in
+      let child a b = memo (name a (Printf.sprintf "rows-%d" b)) demand (a,b) in
+      let right = child m h in
+      Branch (child l m,right)
+  in
+  let root = thunk (Symbol.text "all-sites") demand (0,Array.length ids) in
+  submit,(fun () -> force root),components,owner
+
 let flatten tree =
   let rows=Array.make n [||] in
   let rec walk = function
     | Leaf(i,a) -> Array.blit a 0 rows i (Array.length a)
+    | Groups gs -> List.iter (fun (vs,bits) -> List.iter (fun v -> rows.(v) <- bits) vs) gs
     | Branch(l,r) -> walk l;walk r in
   walk tree; rows
 (* Traverse the original edges from sources. The application result is
@@ -198,6 +325,38 @@ let check_ref i =
       if sites then enqueue src else List.iter enqueue adj.(src);
       while !count>0 do decr count;List.iter enqueue adj.(queue.(!count)) done)
   done; out
+(* Full Kosaraju pass in check mode only. Verify the partition even
+   when distinct components happen to have identical allocation sets. *)
+let check_partition step owners count =
+  let adj = Array.make n [] and rev = Array.make n [] in
+  let removed = Array.sub edits 0 step in
+  List.iter (fun (x,y,_) ->
+    if not (Array.mem (x,y) removed) then (
+      adj.(x) <- y :: adj.(x);
+      rev.(y) <- x :: rev.(y))) input;
+  let seen = Array.make n false and order = ref [] in
+  let rec forward u =
+    if not seen.(u) then (
+      seen.(u) <- true;
+      List.iter forward adj.(u);
+      order := u :: !order)
+  in
+  for u=0 to n-1 do forward u done;
+  let rec backward id u =
+    if seen.(u) then (
+      seen.(u) <- false;
+      assert (owners.(index_of u) = id);
+      List.iter (backward id) rev.(u))
+  in
+  let ids = Hashtbl.create count in
+  List.iter (fun u ->
+    if seen.(u) then (
+      let id = owners.(index_of u) in
+      assert (not (Hashtbl.mem ids id));
+      Hashtbl.add ids id ();
+      backward id u)) !order;
+  assert (Hashtbl.length ids = count)
+
 let changes a b =
   let num=ref 0 in
   Array.iteri (fun i row -> Array.iteri (fun j bits ->
@@ -208,7 +367,11 @@ let () =
   set_mode (if mode="count" then Performance else Timing);Gc.full_major();
   let t=Sys.time() in
   prepare();
-  let state=ref (if inc then incremental index_of else plain()) in
+  let components,owners,state =
+    if dynamic then (
+      let submit,answer,count,owner = dynamic_scc () in
+      count,owner,ref (submit,answer,0,0))
+    else ref 0,[||],ref (if inc then incremental index_of else plain()) in
   let elapsed=ref (Sys.time()-.t) and prev=ref [||] in
   for i=0 to 32 do
     reset_stats();visited:=0;
@@ -226,9 +389,13 @@ let () =
       let rows=if split && i>0 then
         Array.init n (fun j -> rows.((fst edits.(0)+1+j) mod n))
         else rows in
-      if mode="check" then assert(rows=check_ref i);
+      if mode="check" then (
+        assert (rows=check_ref i);
+        if dynamic then check_partition i owners !components);
       let d=if i=0 then 0 else changes !prev rows in
       prev:=rows;d) else 0 in
+    let m,longest = if dynamic then !components,!scanned else m,longest in
+    scanned := 0;
     Printf.printf "%.0f %d %d %d %d %d %d %d %d %d %d %d\n"
       (!elapsed*.1e6) s.edge_signals s.reevaluations s.misses s.gets s.forces !visited pairs m longest (fst edit) (snd edit)
   done
