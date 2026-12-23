@@ -69,11 +69,11 @@ module Runs = struct
 
   let leaf limit s b = memo (Symbol.tag s "leafSort") filter (b,limit)
 
-  let sort (limit,t) =
-    let ask name bound = within_space (Symbol.text name) (fun () ->
-      LT.reduce_env (get t) bound [||] leaf First.join) in
-    let a = ask "filtered" limit in
-    let a = if Array.length a < rank then ask "fallback" infinity else a in
+  let ask t name bound = within_space (Symbol.text name) (fun () ->
+    LT.reduce_env (get t) bound [||] leaf First.join)
+
+  let finish t a =
+    let a = if Array.length a < rank then ask t "fallback" infinity else a in
     let key i = let x,s = a.(i) in pack x (Filter.slot s) in
     let pivot = key (rank-1) in
     let stop = Array.fold_left (fun best c ->
@@ -83,4 +83,44 @@ module Runs = struct
     let out = if !len = Array.length a then a else Array.sub a 0 !len in
     let s = snd out.(0) in
     Some (cell (Symbol.tag s "oelement") (T.Element (s,out)))
+
+  let sort (limit,t) = finish t (ask t "filtered" limit)
+
+  (* Replacements preserve tree shape. Wire the input cells to permanent
+     leaf thunks. A filtered-out edit now stops before the parent join. *)
+  let read (t,limit) = match get t with
+    | T.Element (_,b) -> filter (b,limit)
+    | _ -> assert false
+
+  let merge a b =
+    let m = Array.length a and n = Array.length b in
+    if m=0 then b else if n=0 then a else (
+      if args.(4)="check" then Counters.add "chunkMerged" (m+n);
+      let out = Array.make (m+n) a.(0) in
+      let rec loop i j =
+        if i=m then Array.blit b j out (i+j) (n-j)
+        else if j=n then Array.blit a i out (i+j) (m-i)
+        else if First.before a.(i) b.(j) then (
+          out.(i+j) <- a.(i); loop (i+1) j)
+        else (out.(i+j) <- b.(j); loop i (j+1)) in
+      loop 0 0;
+      out)
+
+  let combine (l,r,fast) =
+    let a = force l in
+    let b = force r in
+    if fast then merge a b else First.join () () a b
+
+  let publish (t,root) = finish t (force root)
+
+  let wire name t limit fast =
+    let rec build node = match get node with
+      | T.Element (s,_) -> thunk (Symbol.tag s "leafSort") read (node,limit)
+      | T.Binary {symbol; left; right; _} ->
+          let l = build left in
+          let r = build right in
+          thunk symbol combine (l,r,fast)
+      | T.Empty -> assert false in
+    let root = within_space (Symbol.text "filtered") (fun () -> build t) in
+    thunk name publish (t,root)
 end

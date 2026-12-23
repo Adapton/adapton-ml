@@ -1,4 +1,4 @@
-"""Compare stock, buffered streams and filtered runs with both peer cutoffs."""
+"""Compare stream, filtered runs, fixed wiring and a bulk-tail merge."""
 from pathlib import Path
 import sys
 from browser_prefix import source as baseline
@@ -14,8 +14,10 @@ def source():
 
     variants = Path(__file__).with_name('prefix_variants.ml').read_text()
     change('let checking =', variants + '\nlet checking =')
-    change('|"adapton"->run false', '|"adapton"|"runs"|"buffered"->run false')
-    change('|_->thunk name Filter.sort', '''|_ when args.(3)="runs" -> thunk name Runs.sort (stop(),tree)
+    change('|"adapton"->run false', '|"adapton"|"runs"|"buffered"|"fixed"|"fast"->run false')
+    change('|_->thunk name Filter.sort', '''|_ when args.(3)="fixed" || args.(3)="fast" ->
+      Runs.wire name tree (stop()) (args.(3)="fast")
+   |_ when args.(3)="runs" -> thunk name Runs.sort (stop(),tree)
    |_ when args.(3)="buffered" -> thunk name Buffered.sort (stop(),tree)
    |_->thunk name Filter.sort''')
     # Only count in untimed verification passes. Stock already records
@@ -34,4 +36,7 @@ if __name__ == '__main__':
     demand = sys.argv[1]
     assert demand in ('10','25')
     print('PREFIX', demand)
-    main(source, demand, ['adapton','incremental','structural','buffered','runs'])
+    methods = ['adapton','structural','runs','fixed','fast']
+    if sys.argv[2:] == ['--buffer']:
+        methods = ['adapton','incremental','structural','buffered','runs']
+    main(source, demand, methods)
