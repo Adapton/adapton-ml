@@ -1,0 +1,30 @@
+name: Copy propagation
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['tools/sites031/**', '.github/workflows/sites.yml']
+permissions:
+  contents: read
+jobs:
+  scale:
+    strategy:
+      fail-fast: false
+      matrix:
+        shape: [head, tail, shortcut, rings, ring]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.3.0"
+      - shell: bash
+        working-directory: tools/sites031
+        run: |
+          ulimit -s 262144
+          export OCAMLRUNPARAM=l=64M PORT=../../src
+          opam exec -- bash build.sh
+          python3 scale.py ${{ matrix.shape }} | tee samples.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sites-${{ matrix.shape }}
+          path: tools/sites031/samples.log
