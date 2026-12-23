@@ -9,6 +9,8 @@ let sites=kind="sites"
 let reverse=kind<>"forward"
 let index_of u=if reverse then n-1-u else u
 let inc = k > 0
+let split = Array.length Sys.argv > 7 && Sys.argv.(7)="split"
+let () = if split then assert (sites && shape="ring" && inc)
 let rng = Random.State.make [|seed|]
 let draw m = Random.State.int rng m
 let raw = ref []
@@ -70,7 +72,7 @@ let union dst src =
 let visited = ref 0
 (* Tarjan pops sinks first. Successor rows are ready when a component closes.
    A singleton gets its own bit only via a self-loop. *)
-let solve low high disabled outside =
+let solve index_of low high disabled outside =
   (* count vertices *)
   let size = high-low in
   let index = Array.make size (-1) and link = Array.make size 0 in
@@ -107,8 +109,8 @@ let solve low high disabled outside =
 type tree = Leaf of int * int array array | Branch of tree * tree
 let plain () =
   let omit = ref 0 in
-  (fun i -> omit:= !omit lor (1 lsl i)), (fun () -> Leaf(0,solve 0 n !omit (fun _ -> assert false))),1,n
-let incremental () =
+  (fun i -> omit:= !omit lor (1 lsl i)), (fun () -> Leaf(0,solve index_of 0 n !omit (fun _ -> assert false))),1,n
+let incremental index_of =
   (* forbid cuts inside the span of any backward edge *)
   let end_at = Array.init n Fun.id in
   Array.iteri (fun u -> List.iter (fun (v,_) -> end_at.(v) <- max u end_at.(v))) !graph;
@@ -135,7 +137,7 @@ let incremental () =
     let read v =
       let j=owner.(v) in
       (force outputs.(j)).(v-pos j) in
-    solve (pos i) (pos(i+1)) (get input.(i)) read in
+    solve index_of (pos i) (pos(i+1)) (get input.(i)) read in
   Array.iteri (fun i _ -> ignore(thunk (name i "rows") block i)) outputs;
   let rec demand (l,h) =
     if h=l+1 then Leaf(pos l,force outputs.(l))
@@ -155,6 +157,22 @@ let incremental () =
     masks.(j)<-masks.(j) lor (1 lsl i);
     put input.(j) masks.(j) in
   submit,(fun () -> force root),m,!longest
+(* In reverse order the deleted u -> v copy was a dependency v -> u.
+   Start the new order at u, so all remaining dependencies point forward.
+   The rotation is its own inverse in original variable coordinates. *)
+let open_ring () =
+  let u,v=edits.(0) in
+  let rotated x=(u-x+n) mod n in
+  let next=Array.make n [] in
+  List.iter (fun (src,dst,b) ->
+    if (src,dst)<>(u,v) then (
+      let a=rotated dst and z=rotated src in
+      assert (a<z);
+      next.(a)<-(z,b)::next.(a))) input;
+  graph:=next;
+  reset ();
+  incremental rotated
+
 let flatten tree =
   let rows=Array.make n [||] in
   let rec walk = function
@@ -190,18 +208,24 @@ let () =
   set_mode (if mode="count" then Performance else Timing);Gc.full_major();
   let t=Sys.time() in
   prepare();
-  let submit,answer,m,longest=if inc then incremental() else plain() in
+  let state=ref (if inc then incremental index_of else plain()) in
   let elapsed=ref (Sys.time()-.t) and prev=ref [||] in
   for i=0 to 32 do
     reset_stats();visited:=0;
     let edit=if i>0 then edits.(i-1) else (-1,-1) in
     let start=Sys.time() in
-    if i>0 then submit (i-1);
+    if split && i=1 then state:=open_ring ()
+    else if i>0 then (let submit,_,_,_ = !state in submit (i-1));
+    let _,answer,m,longest = !state in
     let out=Sys.opaque_identity (answer()) in
     elapsed:= !elapsed+.(Sys.time()-.start);
     let s=stats() in
     let pairs=if mode="count" || mode="check" then (
       let rows=flatten out in
+      (* Restore canonical variable order for oracle and change counts. *)
+      let rows=if split && i>0 then
+        Array.init n (fun j -> rows.((fst edits.(0)+1+j) mod n))
+        else rows in
       if mode="check" then assert(rows=check_ref i);
       let d=if i=0 then 0 else changes !prev rows in
       prev:=rows;d) else 0 in
