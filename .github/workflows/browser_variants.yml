@@ -27,7 +27,7 @@ jobs:
           /tmp/browser030/bin/pip install playwright==1.55.0
           google-chrome --version
           opam list --installed
-          opam exec -- /tmp/browser030/bin/python -u tools/report030/browser_variants.py ${{ matrix.demand }} | tee sort.log
+          opam exec -- /tmp/browser030/bin/python -u tools/report030/browser_variants.py ${{ matrix.demand }} --matched | tee sort.log
         shell: bash
       - uses: actions/upload-artifact@v4
         with:

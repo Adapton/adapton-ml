@@ -29,6 +29,11 @@ def source():
      let actual =''')
     change('publish (Buffer.contents b)', '''publish (Printf.sprintf "%d %d|" !opening
      (Counters.get "chunkMerged" - !opening) ^ Buffer.contents b)''')
+    # Keep ordinary Incremental in the job. Vary only the merge loop
+    # in its matched structural control.
+    change('|"structural"->run true', '|"structural"|"peer-fast"->run true')
+    change('if args.(3)="structural" then', 'if args.(3)="structural" || args.(3)="peer-fast" then')
+    change('~f:(First.join () ())', '~f:(if args.(3)="peer-fast" then Runs.merge else First.join () ())')
     return text
 
 
@@ -39,4 +44,8 @@ if __name__ == '__main__':
     methods = ['adapton','structural','runs','fixed','fast']
     if sys.argv[2:] == ['--buffer']:
         methods = ['adapton','incremental','structural','buffered','runs']
+    elif sys.argv[2:] == ['--matched']:
+        methods = ['adapton','structural','fixed','fast','peer-fast']
+    elif sys.argv[2:]:
+        raise SystemExit('expected --buffer or --matched')
     main(source, demand, methods)

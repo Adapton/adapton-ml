@@ -8,6 +8,7 @@ from the browser workflows. Substitute 25 for 10 to test the longer prefix.
 ```sh
 opam exec -- python3 -u tools/report030/browser_variants.py 10 --buffer
 opam exec -- python3 -u tools/report030/browser_variants.py 10
+opam exec -- python3 -u tools/report030/browser_variants.py 10 --matched
 opam exec -- python3 -u tools/report030/browser_names.py 10
 ```
 
@@ -29,6 +30,11 @@ Removing the temporary list alone did not reliably improve Chrome time.
   unchanged can stop before its parent runs. This relies on a fixed tree
   shape and a fixed demand. Rebuild for structural edits or a new bound.
 * `fast` adds a loop that blits the remaining tail once one side empties.
+* `peer-fast` gives structural Incremental the identical merge loop as
+  `fast`. The [initial wiring trials](https://github.com/Adapton/adapton-ml/actions/runs/51368862582)
+  compared against Incremental's original merge. Use `--matched` to
+  distinguish the merge implementation from the graph design. The clients
+  still differ in leaf filtering, sorting and result publication.
 * [Name trials](https://github.com/Adapton/adapton-ml/actions/runs/51366519411)
   use a temporary copy of the library. All clients in that job include
   the same instrumentation. Compare `texts` and `names` to its local
