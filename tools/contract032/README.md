@@ -56,3 +56,21 @@ count calls to alloc_same from repair_trace and the subset reaching a thunk
 argument with distinct physical identity. These counters exclude ordinary
 puts and result equality. Output fields are build, demand, seed, calls and
 distinct arguments. A distinct argument can still fail comparison immediately.
+
+## Integrated replay
+
+On this revision the library uses installed-node contraction in both fast
+modes. The demand benchmark also shares intact output arrays. build.py
+reverses these changes in its disposable control builds. For the isolated
+installed-node trial use revision d622851d1ff5a3aaa4e852bb9760c500e97adcbe.
+
+With a full git checkout, OCaml 5.2, dune, incremental.v0.17.0 and mtime.2.2.0,
+run opam exec -- python3 tools/report030/integrated.py sort10 from a committed tree.
+Other groups are sortfirst, sort25, sort50, sort100, geometry, scope and matrix.
+Before uses f8738a0, preceding the input overlay. Current, Fresh and peers
+use HEAD. Each seed checks every answer before cyclic timing rotations.
+PAIR records contain case, seed, rotation, method, live bytes and cumulative
+nanoseconds. Rotation -1 uses a separate diagnostic build and records
+cumulative allocated bytes instead. Live bytes include prepared inputs,
+runtime roots, answer and editor after a final major collection. The probe
+itself adds small allocations. Never use its timestamps.
