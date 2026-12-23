@@ -52,7 +52,7 @@ def variant(method):
     return s
 
 
-def main(width, k):
+def main(width, k, clients=clients, variant=variant):
     import json
     import shutil
     import subprocess as sp
@@ -108,6 +108,8 @@ def main(width, k):
                     if not method.endswith('peer'):
                         assert checks.setdefault(method,counts)==counts
             assert checks['settled']==checks['indexed']
+            if 'bits' in checks:
+                assert checks['direct']==checks['bits']
             for method,counters in checks.items():
                 rows = [list(map(int,x.split(','))) for x in counters.rstrip(';').split(';')]
                 assert len(rows)==129 and all(len(row)==11 for row in rows)
