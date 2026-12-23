@@ -67,7 +67,7 @@ def source():
     return (generator+'\nmodule Sorts = struct\n'+sorts+'\nend\n'+driver).replace('Sys.argv','args')
 
 
-def main():
+def main(source=source, demand="100"):
     work = root/directory
     work.mkdir(exist_ok=True)
     rules = []
@@ -82,7 +82,7 @@ def main():
         chrome = pw.chromium.launch(executable_path=shutil.which('google-chrome'))
         print('Chrome',chrome.version)
         def run(env, method, mode):
-            args = [str(seed), '100', method, mode]
+            args = [str(seed), demand, method, mode]
             if env=='native':
                 return sp.check_output([folder/'nativesort.exe',*args],text=True).strip()
             page = chrome.new_page()
