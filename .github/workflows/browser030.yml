@@ -1,0 +1,29 @@
+name: Browser scope comparison
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['tools/report030/browser.py', '.github/workflows/browser030.yml']
+permissions:
+  contents: read
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.4.1"
+      - run: opam install -y dune incremental.v0.17.0 js_of_ocaml.6.4.1 mtime.2.2.0
+      - run: |
+          python3 -m venv /tmp/browser030
+          /tmp/browser030/bin/pip install playwright==1.55.0
+          google-chrome --version
+          opam list --installed
+          opam exec -- /tmp/browser030/bin/python -u tools/report030/browser.py | tee browser.log
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser030
+          path: browser.log
