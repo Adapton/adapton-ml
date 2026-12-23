@@ -17,6 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ocaml/setup-ocaml@v3
+        timeout-minutes: 12
         with:
           ocaml-compiler: "5.4.1"
       - run: opam install -y dune incremental.v0.17.0 js_of_ocaml.6.4.1 mtime.2.2.0
