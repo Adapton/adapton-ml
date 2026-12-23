@@ -6,10 +6,14 @@ include Level_tree
 let out_leaf symbol chunk =
  let chunk=(
    let start=if fst chunk.(0)<0 then 1 else 0 in
+   (* Published chunks are immutable. Copy only to remove a separator
+      or restore an original identity hidden by a moved boundary. *)
+   if start=0 && Array.for_all (fun (_,s)->match s.Symbol.kind with Symbol.Call _->false | _->true) chunk
+   then chunk else (
    let live=Array.sub chunk start (Array.length chunk-start)in
    Array.iteri(fun i (v,s)-> match s.Symbol.kind with
    | Symbol.Call(original,_)->live.(i)<-v,original
-   | _->())live;live)
+   | _->())live;live))
  in
  cell (Symbol.tag symbol "oelement") (Element (symbol, chunk))
 let rec chunk_tree_rec ((c : 'x chunk_list), left, parent) =
