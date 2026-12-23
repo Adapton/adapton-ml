@@ -28,13 +28,15 @@ let () =
     let nodes,edges = Engine.graph_size () in
     Printf.printf "SPACE %.0f %d %d %d\\n" allocated live nodes edges)
 '''
-for variant in ['stock','combined']:
+for variant in ['stock','combined','installed']:
     d=out/variant
     d.mkdir(parents=True,exist_ok=True)
     def run(*args):
         sp.run(args,cwd=d,check=True)
     for p in (root/'src').glob('*.ml'):
         shutil.copy(p,d)
+    if variant=='installed':
+        run('patch','-s','-i',str(root/'tools/contract032/installed.patch'))
     if variant=='combined':
         run('patch','-s','-i',str(root/'tools/contract032/engine.patch'))
     (d/'mtime_clock.ml').write_text('let elapsed_ns () = Int64.of_float (Sys.time () *. 1e9)\n')
