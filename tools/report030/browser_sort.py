@@ -67,7 +67,7 @@ def source():
     return (generator+'\nmodule Sorts = struct\n'+sorts+'\nend\n'+driver).replace('Sys.argv','args')
 
 
-def main(source=source, demand="100", variants=None):
+def main(source=source, demand="100", variants=None, counter='MERGED'):
     work = root/directory
     work.mkdir(exist_ok=True)
     rules = []
@@ -102,7 +102,7 @@ def main(source=source, demand="100", variants=None):
                 if variants is None:
                     return raw
                 counts, program = raw.split('|',1)
-                print('MERGED',seed,env,method,counts)
+                print(counter,seed,env,method,counts)
                 return program
             reference = check('native','adapton')
             for env in ('chrome','native'):

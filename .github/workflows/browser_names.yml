@@ -1,0 +1,35 @@
+name: Browser prefix names
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['tools/report030/browser_names.py', 'tools/report030/prefix_names.ml', '.github/workflows/browser_names.yml']
+permissions:
+  contents: read
+jobs:
+  prefix:
+    strategy:
+      fail-fast: false
+      matrix:
+        demand: ["10", "25"]
+        repeat: [1, 2]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ocaml/setup-ocaml@v3
+        timeout-minutes: 12
+        with:
+          ocaml-compiler: "5.4.1"
+      - run: opam install -y dune incremental.v0.17.0 js_of_ocaml.6.4.1 mtime.2.2.0
+      - run: |
+          python3 -m venv /tmp/browser030
+          /tmp/browser030/bin/pip install playwright==1.55.0
+          google-chrome --version
+          opam list --installed
+          opam exec -- /tmp/browser030/bin/python -u tools/report030/browser_names.py ${{ matrix.demand }} | tee sort.log
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: names-${{ matrix.repeat }}-${{ matrix.demand }}
+          path: sort.log
