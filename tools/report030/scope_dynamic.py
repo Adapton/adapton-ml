@@ -38,7 +38,7 @@ def main(width,kind):
                 return value
             finally:
                 page.close()
-        clients = [s+'-'+k for k in ('plain','index','rebuild') for s in ('adapton','peer')]
+        clients = [s+'-'+k for k in ('plain','index','lazy') for s in ('adapton','peer')]
         for seed in (17,42,73):
             reference = None
             counts = {}
@@ -51,7 +51,7 @@ def main(width,kind):
                 assert trace==reference
                 v = [list(map(int,item.split(','))) for item in work.rstrip(';').split(';')]
                 assert len(v)==129 and v[0][1]==50000
-                group = 'plain' if m.endswith('plain') else 'trim'
+                group = m.split('-')[1]
                 assert counts.setdefault(group,v)==v
                 print('WORK',json.dumps([width,kind,seed,m,v],separators=(',',':')))
             print('CHECK',width,kind,seed,reference.split('/')[1:9])

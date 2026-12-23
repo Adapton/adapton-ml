@@ -86,6 +86,18 @@ let editor strategy =
   let mark j = if not pending.(j) then (pending.(j)<-true;dirty:=j:: !dirty) in
   let boundary set = match Positions.max_elt_opt set with
     | None -> 0 | Some p -> owner.(p) in
+  (* Retain a conservative limit until a binding edit. Never delay growth.
+     Recheck each queued boundary once, even if several moves cancel. *)
+  let deferred = strategy="lazy" in
+  let queued = Array.make m false and stale = ref [] in
+  let required j = max width (1+maximum live.(j)) in
+  let publish_limit j limit =
+    if limits.(j)<>limit then (limits.(j)<-limit;mark j) in
+  let flush () =
+    Stdlib.List.iter (fun j ->
+      queued.(j)<-false;
+      publish_limit j (required j)) !stale;
+    stale:=[] in
   let adjust key f =
     let old = positions key in
     let next = f old in
@@ -94,8 +106,10 @@ let editor strategy =
     let lo = boundary old and hi = boundary next in
     for j=min lo hi to max lo hi-1 do
       live.(j) <- (if lo<hi then Positions.add else Positions.remove) key live.(j);
-      let limit = max width (1+maximum live.(j)) in
-      if limits.(j)<>limit then (limits.(j)<-limit;mark j)
+      let limit = required j in
+      if deferred && limit<limits.(j) then (
+        if not queued.(j) then (queued.(j)<-true;stale:=j:: !stale))
+      else publish_limit j limit
     done in
   let rebuild () =
     let high = ref width in
@@ -104,7 +118,7 @@ let editor strategy =
       Array.iter (fun ((key,_) as v) -> if extension v then high:=max !high (key+1)) body.(j)
     done in
   let clear () = Stdlib.List.iter (fun j -> pending.(j)<-false) !dirty; dirty:=[] in
-  let indexed = strategy="index" in
+  let indexed = strategy="index" || deferred in
   if indexed then Array.iteri (fun p ((key,_) as v) ->
     if extension v then adjust key (Positions.add p)) program
   else if strategy="rebuild" then rebuild ();
@@ -112,12 +126,14 @@ let editor strategy =
   let input j = starts.(j),body.(j),limits.(j) in
   let update send changes =
     (* Apply the complete edit before exposing either end of a move. *)
-    let affected = ref [] in
+    let affected = ref [] and binding_changed = ref false in
+    let binder (_,op) = op=1 || op=2 in
     Stdlib.List.iter (fun (p,v) ->
       let j=owner.(p) in
       let offset=p-starts.(j) in
       if not pending.(j) then (body.(j)<-Array.copy body.(j);mark j);
       let old = body.(j).(offset) in
+      if deferred && (binder old || binder v) then binding_changed:=true;
       if indexed then (
         let change key f =
           let previous = Option.value ~default:(positions key) (Stdlib.List.assoc_opt key !affected) in
@@ -127,13 +143,17 @@ let editor strategy =
       body.(j).(offset)<-v) changes;
     if indexed then Stdlib.List.iter (fun (key,set) -> adjust key (fun _ -> set)) !affected
     else if strategy="rebuild" then rebuild ();
+    if !binding_changed then flush ();
     Stdlib.List.iter (fun j -> send j (input j)) !dirty;
     clear () in
   let validate gold =
     let high=ref width and last=Hashtbl.create 16 in
     for i=n-1 downto 0 do
       let j=owner.(i) and key,op=gold.(i) in
-      if i=stop j-1 && strategy<>"plain" then assert (limits.(j)= !high);
+      if i=stop j-1 && strategy<>"plain" then (
+        if indexed then assert (required j= !high);
+        if deferred && queued.(j) then assert (limits.(j)>= !high)
+        else assert (limits.(j)= !high));
       if op=0 && key>=width then (
         high:=max !high (key+1);
         if not (Hashtbl.mem last key) then Hashtbl.add last key i)
@@ -219,7 +239,7 @@ let () =
   let work=Array.make 129 (0,0) in
   let system,strategy = match String.split_on_char '-' args.(5) with
     | [s;t] -> s,t | _ -> assert false in
-  assert (Stdlib.List.mem strategy ["index";"rebuild";"plain"]);
+  assert (Stdlib.List.mem strategy ["index";"rebuild";"plain";"lazy"]);
   Gc.full_major ();
   let start=now () in
   let input,update,validate = editor strategy in
