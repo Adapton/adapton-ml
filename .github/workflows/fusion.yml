@@ -1,0 +1,34 @@
+name: Fused matrix repair
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['tools/fusion031/**', '.github/workflows/fusion.yml']
+permissions:
+  contents: read
+jobs:
+  count:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [A, B, scope]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.2"
+      - shell: bash
+        run: |
+          opam install -y dune incremental.v0.17.0 mtime.2.2.0
+          lscpu
+          ulimit -s 262144
+          export OCAMLRUNPARAM=l=64M
+          if [ "${{ matrix.side }}" = scope ]; then
+            python3 tools/fusion031/scope_checks.py | tee fusion.log
+          else
+            python3 tools/fusion031/run_fusion.py ${{ matrix.side }} | tee fusion.log
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fusion-${{ matrix.side }}
+          path: fusion.log
