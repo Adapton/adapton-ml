@@ -11,7 +11,8 @@ let index_of u=if reverse then n-1-u else u
 let inc = k > 0
 let split = Array.length Sys.argv > 7 && Sys.argv.(7)="split"
 let () = if split then assert (sites && shape="ring" && inc)
-let dynamic = Array.length Sys.argv > 7 && Sys.argv.(7)="scc"
+let detour = Array.length Sys.argv > 7 && Sys.argv.(7)="detour"
+let dynamic = detour || Array.length Sys.argv > 7 && Sys.argv.(7)="scc"
 let () = if dynamic then assert (sites && inc)
 let rng = Random.State.make [|seed|]
 let draw m = Random.State.int rng m
@@ -45,7 +46,7 @@ let () =
       for x=0 to 31 do edge ~edit:true (a+x) (a+(x+2+draw 30) mod 32) done;
       if a>0 then edge ~edit:true (a-1) a
     done
-  | "ladder" | "redundant" ->
+  | "ladder" | "redundant" | "paired" ->
     (* Interleave the vertex IDs of 64 rings. Bidirectional links
        connect adjacent rings. Each editable link points to the left. *)
     assert (n mod 64 = 0 && n >= 256);
@@ -53,7 +54,7 @@ let () =
     for j=1 to 63 do
       edge (j-1) j;
       edge ~edit:true j (j-1);
-      if shape="redundant" then edge (j+64) (j+63)
+      if shape="redundant" || shape="paired" then edge (j+64) (j+63)
     done
   | "rings" -> for t=0 to n/16-1 do ring (16*t) 16 true done
   | "ring" -> ring 0 n true
@@ -74,6 +75,7 @@ let () = for i=0 to 31 do
  done
 let edits=Array.init 32 (fun i ->
  if shape="last" then (let u,_=choices.(i/3) in u,u+3-i mod 3)
+ else if shape="paired" then (let u,v=choices.(i/2) in if i mod 2=0 then u,v else u+64,v+64)
  else choices.(i))
 let ()=assert(List.length(List.sort_uniq compare (Array.to_list edits))=32)
 let bit=Hashtbl.create 32
@@ -278,11 +280,41 @@ let dynamic_scc () =
     components := !components + List.length parts - 1
   in
   install (partition 0 (List.init n Fun.id));
+  (* A surviving path replaces every use of the deleted arc. Reuse
+     Tarjan indices as visit stamps between partitions. Tarjan resets
+     all indices of the component it is about to traverse. *)
+  let budget = 256 in
+  let queue = if detour then Array.make (budget+1) 0 else [||] in
+  let alternate id src dst i =
+    let stamp = -2-i in
+    let head = ref 0 and tail = ref 1 and left = ref budget in
+    queue.(0) <- src;
+    index.(src) <- stamp;
+    let rec follow = function
+      | [] -> ()
+      | _ when !left = 0 || index.(dst) = stamp -> ()
+      | (v,b)::rest ->
+        decr left;
+        if live b && owner.(v) = id && index.(v) <> stamp then (
+          index.(v) <- stamp;
+          (* Finish linear chains before exploring other branches. *)
+          (match !graph.(v) with
+           | [_] -> follow !graph.(v)
+           | _ -> queue.(!tail) <- v; incr tail));
+        follow rest
+    in
+    while !head < !tail && !left > 0 && index.(dst) <> stamp do
+      follow !graph.(queue.(!head));
+      incr head
+    done;
+    index.(dst) = stamp
+  in
   let submit i =
     let x,y = edits.(i) in
     let id = owner.(index_of y) in
     disabled := !disabled lor (1 lsl i);
     if owner.(index_of x) <> id then publish id
+    else if detour && alternate id (index_of y) (index_of x) i then ()
     else match partition id members.(id) with
       | [_] -> () (* Same reachability and external dependencies. *)
       | parts -> install parts

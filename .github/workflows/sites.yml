@@ -24,6 +24,9 @@ jobs:
           export OCAMLRUNPARAM=l=64M PORT=../../src
           opam exec -- bash build.sh
           python3 scale.py ${{ matrix.shape }} | tee samples.log
+          if [[ "${{ matrix.shape }}" == ring ]]; then
+            python3 detour.py 4096 paired redundant ladder mixed ring bridge | tee -a samples.log
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: sites-${{ matrix.shape }}

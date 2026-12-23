@@ -75,3 +75,47 @@ vertices scanned and vertices evaluated across edits, then cumulative
 CPU microseconds including opening for Fresh, fixed K6 and dynamic SCC.
 The ring adds the specialized rebuild as a fourth time. Each field is
 the median over three seeds, with seven timing runs per seed and strategy.
+
+## Can we prove that an internal deletion leaves the SCC intact?
+
+Run `python3 detour.py` after the same build. The optional `detour` driver
+disables the arc first, then searches inside its old component for another
+path between its endpoints. Such a path can replace every use of the lost
+arc. All reachability and component memberships therefore survive, and
+there is no need to republish. The search follows linear chains immediately
+and queues branches. It inspects at most 256 adjacency entries, including
+disabled arcs. If it finds no witness within that budget it runs the same
+local Tarjan pass as `scc`. Intercomponent deletions still republish.
+
+The paired trace deletes a reverse link and then its bypass, repeating
+this at 16 distinct boundaries. Each odd edit preserves the partition.
+Each even edit must split one component. Both drivers check full Kosaraju
+and per-allocation reachability at opening and after every deletion.
+
+Each row gives shape, vertices, post-opening Tarjan vertex visits (scc,
+detour), then full-session CPU microseconds (scc, detour). The timer
+includes the path search. The vertex counter excludes it. Take the median
+of eight alternating runs per seed, then the median over seeds 12345–12347.
+
+Local OCaml 5.3 pilot at 4,096 vertices, 32 edits, one full demand per edit
+
+```text
+redundant 4096 131072 0 13267.0 1204.0
+paired 4096 38016 19008 7115.0 5612.5
+ladder 4096 24192 24192 5837.0 6374.0
+mixed 4096 1022 254 3619.0 3535.5
+rings 4096 480 480 3279.0 3111.5
+ring 4096 4096 4096 36274.5 38759.5
+bridge 4096 0 0 2402.0 2524.0
+spare 4096 0 0 1571.5 1536.5
+head 4096 0 0 43918.5 44363.5
+tail 4096 0 0 18223.5 17541.0
+shortcut 4096 0 0 32631.5 31253.0
+```
+
+Redundant links avoid all 32 rescans. Paired deletions halve the vertex
+visits and end with 17 components. On the ladder every deletion splits
+an SCC, so the probe adds work and the session took longer. On a single
+ring, opening the cycle still creates thousands of singleton outputs.
+Keep this variant experimental. Small timing differences also occur on
+the acyclic controls where the search never runs.
