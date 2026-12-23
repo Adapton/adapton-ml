@@ -32,3 +32,27 @@ only if no separator or wrapped identity has to be removed. The driver treats
 chunks as immutable. The audit build counts output array slots copied,
 slots eligible for sharing and slots copied to apply input patches. It runs
 outside the timing comparison. The two variants are never combined here.
+
+## Follow-up · remember the installed definition
+
+The third build, installed.patch, is an independent alternative to engine.patch.
+On a matching put the slot can keep an older equal node. Capture that slot's
+actual node before forcing. Its body and space are immutable. Identity now
+discharges both definition checks while that node survives. On replacement,
+compare definitions as before, including after recursive repair. Keep result
+equality and cleanliness checks. Reuse the slot from installation and let memo
+finish the pending action once. History and top-level calls still use two steps.
+This assumes the usual immutable values, including thunk arguments.
+
+    VARIANT032=installed python3 tools/contract032/run.py "$d" > installed.jsonl
+    python3 tools/contract032/diagnose.py "$d" > counts.txt
+    python3 tools/contract032/confirm.py "$d" installed.jsonl > confirm.jsonl
+
+Use the same CPU affinity for both timing commands. The final command requires
+the completed nine-client run. It repeats the timed processes 24 times per
+seed and build, alternating order and rotating seeds. Only opening and final
+microseconds are retained. For diagnosis, separate copies of each build
+count calls to alloc_same from repair_trace and the subset reaching a thunk
+argument with distinct physical identity. These counters exclude ordinary
+puts and result equality. Output fields are build, demand, seed, calls and
+distinct arguments. A distinct argument can still fail comparison immediately.

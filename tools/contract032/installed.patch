@@ -1,0 +1,118 @@
+--- engine.ml
++++ engine.ml
+@@ -61,6 +61,8 @@
+   | Get of value * Proj.t  (** a cell read, with the value seen, projected (Proj: the empty path for all of it) *)
+   | Forced of value * Proj.t  (** a thunk forced, with the result seen, projected *)
+   | Forcing of Proj.t  (** a thunk's force under way *)
++  | MemoPending (* completed by memo, avoiding an intermediate Forced action *)
++  | PutForce of node * value
+   | Put of node  (** an allocation: a put under this name, with what it put (its body and space, for a thunk) *)
+
+ (* (history) what only history mode logs of an edge: kept apart, so that an edge in performance mode is 8 words *)
+@@ -460,6 +462,7 @@
+     | Forced (v, p) -> A_force (body_of x.target, History.show v, proj_text p)
+     | Put (N_cell v) -> A_put (History.show v)
+     | Put (N_thunk t) -> A_put (show_body t.body)
++    | MemoPending | PutForce _ -> assert false (* History uses separate edges. *)
+     | Put N_none -> A_put ""
+   in
+   {
+@@ -639,7 +642,7 @@
+ let signal (target : slot) (fresh : value option) (from : History.node_id) =
+   let observed =
+     readers_exists
+-      (fun x -> match x.action with Get _ | Forced _ | Forcing _ -> true | Put _ -> x.source != nowhere)
++      (fun x -> match x.action with Get _ | Forced _ | Forcing _ | MemoPending | PutForce _ -> true | Put _ -> x.source != nowhere)
+       target
+   in
+   if observed then begin
+@@ -668,7 +671,7 @@
+                     (match p with
+                     | [] -> ( match fresh with None -> true | Some n -> not (same_value seen n))
+                     | _ -> ( match Option.bind fresh (Proj.apply p) with None -> true | Some n -> not (same_value seen n)))
+-                | Forced _ | Forcing _ -> true
++                | Forced _ | Forcing _ | MemoPending | PutForce _ -> true
+                 | Put a ->
+                     (not forces_only) && edge.source != nowhere
+                     && (match now with N_none -> false | n -> not (alloc_same a n))
+@@ -713,7 +716,7 @@
+    only an allocation edge; else a new version (the old thunk's trace leaves the graph with it in performance mode, and
+    stays, as Fumola's history keeps it, in history mode), its AddNode event and allocation edge, and its readers
+    signaled. A poke is the same with no allocation edge, and a PokeNode event for its version. *)
+-let put_node ?(poke = false) id node =
++let install ~poke id node =
+   let en = !e in
+   en.meta <- en.meta + 1;
+   let records_alloc = (not poke) && (en.history_on || en.stack <> []) in
+@@ -729,7 +732,7 @@
+   in
+   if log_on then
+     Printf.eprintf "put %s: %s\n" (Symbol.to_string id) (if same then "same, kept" else if existed then "replaced" else "new");
+-  if same then begin
++  (if same then begin
+     if records_alloc then begin
+       let edge = new_edge s (if en.history_on then version id else 0) (Put node) in
+       if en.history_on then ev (History.Add_edge edge.id)
+@@ -747,7 +750,10 @@
+       if en.history_on then ev (History.Add_edge edge.id)
+     end;
+     if existed then signal s (match node with N_cell v -> Some v | N_thunk _ | N_none -> None) nid
+-  end
++  end);
++  s
++
++let put_node ?(poke = false) id node = ignore (install ~poke id node)
+
+ (* ---- handles *)
+
+@@ -886,6 +892,13 @@
+       let holds =
+         if !counting then st.repair_checks <- st.repair_checks + 1;
+         match edge.action with
++        | PutForce (a,seen) -> (
++            match edge.target.node with
++            | N_thunk tt when a == edge.target.node || alloc_same a edge.target.node ->
++                let v = force_inner edge [] edge.target tt in
++                same_value v seen && not (thunk_dirty edge.target)
++                && (a == edge.target.node || alloc_same a edge.target.node)
++            | _ -> false)
+         | Put a -> alloc_same a edge.target.node (* (false for [N_none]) *)
+         | Get (seen, p) -> (
+             match edge.target.node with
+@@ -901,7 +914,7 @@
+                 (match p with [] -> same_value v seen | _ -> ( match Proj.apply p v with Some x -> same_value x seen | None -> false))
+                 && not (thunk_dirty edge.target)
+             | _ -> false)
+-        | Forcing _ -> false
++        | MemoPending | Forcing _ -> false
+       in
+       holds
+       && begin
+@@ -1031,7 +1044,26 @@
+   | None -> fail "force of `%s`: no part %s" (Symbol.to_string t.thunk_name) (Proj.to_string ~show:History.show p)
+
+ (** [memo name f arg]: put a thunk and force it (Fumola: [force (name := thunk { body })]). *)
+-let memo name f arg = force (thunk name f arg)
++let memo name f arg =
++  if !e.history_on || observing () then force (thunk name f arg)
++  else (
++    let id = resolve name in
++    let body = { f = Obj.repr f; arg = Obj.repr arg } in
++    let node = N_thunk {body; space = !e.space; result=None; result_meta=0; trace=[||]} in
++    (* Suppress only the separate allocation record. Install the combined
++       reader before evaluation and complete its observation on return. *)
++    let s = install ~poke:true id node in
++    if !counting then st.puts <- st.puts + 1;
++    let t = thunk_of s in
++    (* An equal put can retain the previous node. Remember the installed
++       definition, even when force replaces the slot during evaluation.
++       Body and space are immutable. Fall back to equality on replacement. *)
++    let installed = s.node in
++    let edge = new_edge s !e.meta MemoPending in
++    let v = force_inner edge [] s t in
++    edge.action <- PutForce (installed,v);
++    if !counting then st.forces <- st.forces + 1;
++    Obj.obj v)
+
+ (** [within_space s f]: run [f] with the current space extended by [s] (Fumola: [do within space s { .. }]): every
+     name put inside is taken within it, [s(name)]. *)
