@@ -1,0 +1,7 @@
+# Copy propagation at larger sizes
+
+The runnable solver and driver come from [Report 022](https://github.com/Adapton/adapton-reports/tree/f91c01714e45650c156d81d9d19365bd209544ee/reports/022/sites). The current engine supplies signal counts directly. Use OCaml 5.3 on a 64-bit host. In this directory run `PORT=../../src bash build.sh` then `python3 scale.py tail`. Use a large stack as in the workflow.
+
+Starting with an allocation every sixteenth variable, delete one distinct copy, demand all site sets, then delete the next copy without restoring the first. Continue for 32 deletions. Keep K6, global Fresh and the separate traversal oracle. The head and tail of a chain expose different downstream regions. A shortcut can disappear without changing a fact. Small rings and one large ring test how much the original cycle confines the solver. This is the copy subset of points-to analysis. There are no loads, stores or insertions.
+
+Each SITES record gives shape, size, seed, count rows and cumulative CPU microsecond traces (0 Fresh, 6 Adapton). Count columns give diagnostic time, signals, reevaluations, misses, reads, forces, vertices solved, changed site memberships, blocks, longest block and edge endpoints. RESULT gives median session times over seeds after taking each seed's median of seven runs, their ratio, median total vertices solved and median total membership changes after opening.
