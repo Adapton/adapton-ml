@@ -67,7 +67,7 @@ def source():
     return (generator+'\nmodule Sorts = struct\n'+sorts+'\nend\n'+driver).replace('Sys.argv','args')
 
 
-def main(source=source, demand="100"):
+def main(source=source, demand="100", variants=None, counter='MERGED'):
     work = root/directory
     work.mkdir(exist_ok=True)
     rules = []
@@ -95,14 +95,21 @@ def main(source=source, demand="100"):
                 return result
             finally:
                 page.close()
-        methods = ['adapton','incremental','structural']
+        methods = variants or ['adapton','incremental','structural']
         for seed in range(12345,12348):
-            reference = run('native','adapton','check')
+            def check(env, method):
+                raw = run(env,method,'check')
+                if variants is None:
+                    return raw
+                counts, program = raw.split('|',1)
+                print(counter,seed,env,method,counts)
+                return program
+            reference = check('native','adapton')
             for env in ('chrome','native'):
                 for method in methods:
-                    assert run(env,method,'check')==reference
+                    assert check(env,method)==reference
                 print('CHECKSORT',seed,env,reference.split(';')[-129:-127])
-            for rep in range(3):
+            for rep in range(len(methods)):
                 for env in (['chrome','native'] if (rep+seed)%2 else ['native','chrome']):
                     for method in methods[rep:]+methods[:rep]:
                         xs = list(map(int,run(env,method,'time').split()))
