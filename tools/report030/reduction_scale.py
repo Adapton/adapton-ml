@@ -188,7 +188,7 @@ def run(chrome, files, width, k, writes):
         finally:
             page.close()
 
-    times, heaps = {}, {}
+    times, heaps, phases = {}, {}, {}
     with open(f'scale-{width}.log', 'w') as log:
         for seed in seeds:
             print('Checking', width, seed)
@@ -208,6 +208,11 @@ def run(chrome, files, width, k, writes):
                 for env in (['native','chrome'] if (rep+seed)%2 else ['chrome','native']):
                     for m in clients[rep:] + clients[:rep]:
                         t = list(map(int, sample(env, m, 'time').split()))
+                        if len(t) == batches+4:
+                            a,b,c = t[-3:]
+                            t = t[:-3]
+                            assert 0 <= a <= b <= c <= t[0]
+                            phases.setdefault((env,m,seed), []).append([a,b-a,c-b,t[0]-c])
                         assert len(t)==batches+1 and t==sorted(t) and t[0]>0
                         times.setdefault((env,m,seed), []).append(t)
                         print('TRACE', json.dumps([width,k,writes,seed,rep,env,m,t]), file=log)
@@ -216,6 +221,12 @@ def run(chrome, files, width, k, writes):
         curves = {}
         for m in clients:
             runs = [times[env,m,s] for s in seeds]
+            if (env,m,seeds[0]) in phases:
+                spans = [phases[env,m,s] for s in seeds]
+                print('PHASE', json.dumps([16*width,k,writes,env,m,
+                      [median(median(p[i] for p in r) for r in spans)/1000 for i in range(4)]]))
+                with open(f'scale-{width}.log', 'a') as raw:
+                    print('PHASE', json.dumps([env,m,spans]), file=raw)
             curve = [median(median(t[i] for t in r) for r in runs) for i in range(batches+1)]
             curves[m] = curve
             repairs = [median(t[-1]-t[0] for t in r)/1000 for r in runs]
@@ -229,6 +240,12 @@ def run(chrome, files, width, k, writes):
 
 if __name__ == '__main__':
     from playwright.sync_api import sync_playwright
+    if sys.argv[1:2] == ['--opening']:
+        import reduction_opening
+        clients = reduction_opening.clients
+        baseline = generate
+        generate = lambda m, w: reduction_opening.generate(m, w, baseline)
+        del sys.argv[1]
     writes, k = map(int, sys.argv[1:3])
     assert writes in (1,3) and k in (1,8)
     files = build(writes)
