@@ -52,14 +52,15 @@ def variant(method):
     return s
 
 
-def main(width, k, clients=clients, variant=variant):
+def main(width, k, clients=clients, variant=variant, *, long_batches=None):
     import json
     import shutil
     import subprocess as sp
     from playwright.sync_api import sync_playwright
     from browser import browser, native, root, directory
 
-    assert width in (8, 32, 128, 512) and k in (1, 8)
+    assert width in ((1024, 4096) if long_batches else (8, 32, 128, 512)) and k in (1, 8)
+    samples = 1 + (long_batches or 128)
     work = root / directory
     work.mkdir(exist_ok=True)
     rules, paths = [], {}
@@ -113,20 +114,20 @@ def main(width, k, clients=clients, variant=variant):
                     return [row.split(',',1)[1] for row in counts.rstrip(';').split(';')]
                 for m in ('slots','labelled','slotbits'):
                     assert without_puts(checks[m]) == without_puts(checks['direct'])
-            else:
+            elif not long_batches:
                 assert checks['settled']==checks['indexed']
             if 'bits' in checks:
                 assert checks['direct']==checks['bits']
             for method,counters in checks.items():
                 rows = [list(map(int,x.split(','))) for x in counters.rstrip(';').split(';')]
-                assert len(rows)==129 and all(len(row)==11 for row in rows)
+                assert len(rows)==samples and all(len(row)==11 for row in rows)
                 print('COUNTS', json.dumps(key+[method,rows], separators=(',', ':')))
             for rep in range(len(clients)):
                 for env in (['chrome','native'] if (rep+seed)%2 else ['native','chrome']):
                     for method in clients[rep:]+clients[:rep]:
                         data = [list(map(int, x.split())) for x in run(env, method, 'time').split('|')]
                         v = data[0]
-                        assert len(v) == 129 and v == sorted(v) and v[0] > 0
+                        assert len(v) == samples and v == sorted(v) and v[0] > 0
                         print('TRACE', json.dumps(key+[rep,env,method]+data, separators=(',', ':')))
         chrome.close()
 
