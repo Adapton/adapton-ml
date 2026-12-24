@@ -145,6 +145,17 @@ def measure_space(width, k):
 
 if __name__ == '__main__':
     construction = sys.argv[1:2] == ['--construction']
+    roots = sys.argv[1:2] == ['--roots']
+    if roots:
+        import reduction_roots
+        clients = reduction_roots.clients
+        reduction_roots.extend(plans)
+        original = variant
+
+        def variant(method):
+            return reduction_roots.instrument(method, original(method))
+
+        del sys.argv[1]
     if construction:
         import reduction_cost
         clients = reduction_cost.clients
@@ -169,6 +180,8 @@ if __name__ == '__main__':
                 repairs.setdefault((env, method, seed), []).append(trace[-1] - trace[0])
         for seed in (17, 42, 73):
             assert counts['direct', seed] == counts['reduction', seed]
+            if roots:
+                reduction_roots.verify(counts, seed)
             if construction:
                 reduction_cost.verify(counts, seed)
         for env in ('chrome', 'native'):
