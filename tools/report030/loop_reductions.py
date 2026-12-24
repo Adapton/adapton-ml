@@ -147,20 +147,30 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['summary']:
         import json
         from statistics import median
-        times, heap = {}, {}
+        times, repairs, heap, counts = {}, {}, {}, {}
         for line in sys.stdin:
+            if line.startswith('COUNTS '):
+                w, k, seed, method, series = json.loads(line[7:])
+                counts[method, seed] = series
             if line.startswith('HEAP '):
                 w, k, seed, env, method, base, first, last = json.loads(line[5:])
-                heap[env, method, seed] = last - base
+                # V8 can discard startup data after the baseline sample.
+                # Use total post-GC heap for both runtimes.
+                heap[env, method, seed] = last
             if line.startswith('TRACE '):
                 w, k, seed, rep, env, method, trace, *_ = json.loads(line[6:])
                 times.setdefault((env, method, seed), []).append(trace[-1])
+                repairs.setdefault((env, method, seed), []).append(trace[-1] - trace[0])
+        for seed in (17, 42, 73):
+            assert counts['direct', seed] == counts['reduction', seed]
         for env in ('chrome', 'native'):
             for method in clients:
                 samples = [times[env, method, seed] for seed in (17, 42, 73)]
                 assert all(len(xs) == len(clients) for xs in samples)
                 live = median(heap[env, method, seed] for seed in (17, 42, 73))
-                print('LIVE_MB', env, method, live / 1e6)
+                repair = median(median(repairs[env, method, seed]) for seed in (17, 42, 73))
+                print('FINAL_HEAP_MB', env, method, live / 1e6)
+                print('REPAIR_MS', env, method, repair / 1000)
                 print('ENDPOINT_MS', env, method, median(map(median, samples)) / 1000)
     else:
         width, k = map(int, sys.argv[1:])

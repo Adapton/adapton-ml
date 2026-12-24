@@ -46,7 +46,7 @@ Run `python3 tools/report030/loop_reductions.py 512 1 | tee scope.log` with the 
 
 Compare the previous schedule (`loop`), public API (`reduction`), hand-wired ordinary thunks with numeric names (`direct`), midpoint level tree (`up`), specialized Fixed tree (`tree`), flat Settled and Indexed controls and both Incremental layouts. The flat controls assume all children are independent and always demanded. Generalize only after testing expensive joins.
 
-Timing includes graph construction and every edit and demand. Space runs separately in fresh processes or pages. Take the live heap after full collection before graph construction, after opening and after batch 128. Keep the workload, editor, demand function and latest answers alive. Subtract each run’s preconstruction reading and report decimal MB. Chrome measures V8 used heap, native OCaml measures live words scaled by word size. Compare within each runtime. Neither measure gives allocation traffic or peak memory.
+Timing includes graph construction and every edit and demand. Space runs separately in fresh processes or pages. Take the live heap after full collection before graph construction, after opening and after batch 128. Keep the workload, editor, demand function and latest answers alive. Report total post-collection heap at batch 128 in decimal MB, including runtime and workload. Keep the baseline as a diagnostic only. V8 can reclaim startup data after this first sample, making subtraction misleading. Chrome measures V8 used heap, native OCaml measures live words scaled by word size. Compare within each runtime. Neither measure gives allocation traffic or peak memory.
 
 ## Open questions for quadtree construction
 
