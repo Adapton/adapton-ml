@@ -3,12 +3,10 @@
 open Adapton
 module T = Level_tree
 
-let build reverse chunks =
-  let inputs = Array.map (fun (s,b) ->
-    cell (Symbol.tag s "input-leaf") (T.Element (s,b))) chunks in
+let fold_shape chunks leaf_at branch =
   (* Cartesian tree of gaps. Pop equal levels to match the rightmost
      maximum chosen by from_list. Construction costs linear time. *)
-  let n = Array.length inputs in
+  let n = Array.length chunks in
   let left = Array.make n 0 and right = Array.make n 0 in
   let stack = Array.make n 0 and top = ref 0 in
   let level i = Symbol.level (fst chunks.(i)) in
@@ -22,13 +20,19 @@ let build reverse chunks =
     incr top
   done;
   let rec tree gap leaf =
-    if gap=0 then inputs.(leaf) else
-    let symbol = fst chunks.(gap) in
+    if gap=0 then leaf_at leaf else
     let l = tree left.(gap) (gap-1) in
     let r = tree right.(gap) gap in
+    branch gap l r in
+  tree stack.(0) 0
+
+let build reverse chunks =
+  let inputs = Array.map (fun (s,b) ->
+    cell (Symbol.tag s "input-leaf") (T.Element (s,b))) chunks in
+  let input = fold_shape chunks (Array.get inputs) (fun gap left right ->
+    let symbol = fst chunks.(gap) in
     cell (Symbol.tag symbol "input-gap")
-      (T.Binary {symbol; level=level gap; left=l; right=r}) in
-  let input = tree stack.(0) 0 in
+      (T.Binary {symbol; level=Symbol.level symbol; left; right})) in
   let element s block =
     let a = reverse block in
     if Array.length a=0 then None
