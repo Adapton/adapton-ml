@@ -1,0 +1,3 @@
+(test
+ (name signed)
+ (libraries adapton))

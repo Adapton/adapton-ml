@@ -1,0 +1,5 @@
+(executable
+ (name hull)
+ (enabled_if (= %{profile} report030))
+ (libraries adapton incremental mtime.clock.os)
+ (foreign_stubs (language c) (names orientation)))

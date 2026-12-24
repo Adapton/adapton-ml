@@ -17,6 +17,7 @@ let compute = function
       L.filter (fun n -> int_of_string lo <= n && n < int_of_string hi) (demand x)
   | ["join"; a; b] -> join a b
   | ["end"; a] -> [int_of_string a]
+  | ["choose"; a; b] -> demand (if read "present" = [1] then a else b)
   | ["gate"; x; a; b] -> if read "present" = [1] then join a b else [int_of_string x]
   | ["publish"; x] ->
       let xs = demand x in write "published" xs; xs

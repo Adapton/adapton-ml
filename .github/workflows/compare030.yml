@@ -1,0 +1,44 @@
+name: Compare OCaml repairs
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['src/**', 'tools/report030/**', '.github/workflows/compare030.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: 395833e8e04949ff5b865fd9fc700cc1f4e46288
+          path: baseline
+      - uses: actions/checkout@v4
+        with:
+          repository: Adapton/adapton-consensus
+          ref: 984fe05325cd39cdd5da3b569775e38335e546a7
+          path: standard
+      - uses: actions/checkout@v4
+        with:
+          repository: Adapton/adapton-reports
+          ref: 85c6d41dc79c5606fc1dd058cb05099ff03b0979
+          path: reports
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.2"
+      - run: |
+          opam install -y dune incremental.v0.17.0 mtime.2.2.0
+          for dir in baseline candidate; do
+            (cd "$dir" && opam exec -- dune build --profile report030 tools/report030/trial.exe)
+          done
+          lscpu
+          trial=_build/default/tools/report030/trial.exe
+          PYTHONPATH=standard/tools:reports/reports/030/study python3 candidate/tools/report030/compare_engines.py \
+            baseline/$trial candidate/$trial times.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report030-nanoseconds
+          path: times.json

@@ -1,0 +1,4 @@
+(executable
+ (name demand)
+ (enabled_if (= %{profile} report030))
+ (libraries adapton incremental mtime.clock.os))
