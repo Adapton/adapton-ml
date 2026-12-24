@@ -145,9 +145,12 @@ def measure_space(width, k):
 
 if __name__ == '__main__':
     construction = sys.argv[1:2] == ['--construction']
-    roots = sys.argv[1:2] == ['--roots']
+    roots = sys.argv[1:2] in (['--roots'], ['--repair'])
     if roots:
-        import reduction_roots
+        if sys.argv[1] == '--repair':
+            import reduction_repair as reduction_roots
+        else:
+            import reduction_roots
         clients = reduction_roots.clients
         reduction_roots.extend(plans)
         original = variant
