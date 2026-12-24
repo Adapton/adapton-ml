@@ -26,7 +26,7 @@ let fold_shape chunks leaf_at branch =
     branch gap l r in
   tree stack.(0) 0
 
-let build reverse chunks =
+let build ?(memo_leaf=false) reverse chunks =
   let inputs = Array.map (fun (s,b) ->
     cell (Symbol.tag s "input-leaf") (T.Element (s,b))) chunks in
   let input = fold_shape chunks (Array.get inputs) (fun gap left right ->
@@ -37,6 +37,12 @@ let build reverse chunks =
     let a = reverse block in
     if Array.length a=0 then None
     else Some (cell (Symbol.tag s "output-leaf") (T.Element (s,a))) in
+  (* Keep a stable function across demands. Only a changed block should
+     re-run its leaf body, even when the parent reads both children. *)
+  let element =
+    if not memo_leaf then element else
+    let run (s,b) = element s b in
+    fun s b -> memo (Symbol.tag s "reverse-leaf") run (s,b) in
   let join symbol l r = match l,r with
     | None,t | t,None -> t
     | Some left,Some right ->
