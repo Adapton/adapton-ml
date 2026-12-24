@@ -13,7 +13,7 @@ prelude = """
 let () = let enabled = ref false in assert (enabled:=true; true);
   if not !enabled then failwith "assertions required"
 let stamp () = Int64.of_float (now () *. 1e9)
-let emit a = publish (String.concat " " (Array.to_list (Array.map Int64.to_string a)))
+let emit_samples a = publish (String.concat " " (Array.to_list (Array.map Int64.to_string a)))
 let schedule = ref ""
 let remember ids = schedule := String.concat "," (Array.to_list (Array.map string_of_int ids))
 """
@@ -23,7 +23,7 @@ def code(kind):
     if kind in ('quad','matrix'):
         replay = (folder/'blocks/replay.ml').read_text().replace('Mtime_clock.elapsed_ns','stamp')
         replay = replay.replace('Array.iter (Printf.printf "%Ld ") times;\n  print_newline ()',
-                                'if check then publish !schedule else emit times')
+                                'if check then publish !schedule else emit_samples times')
         s = 'module Replay = struct\n'+replay+'\nend\n'+(folder/f'blocks/{kind}.ml').read_text()
         if kind == 'quad':
             s = s.replace(' let clock=start () in',' if check then remember schedule;\n let clock=start () in')
@@ -41,7 +41,7 @@ def code(kind):
 """ + s
         s = s[:s.index(' if mode="time" then (')]+"""
  if mode="check" then (remember positions; publish !schedule)
- else emit (Array.map (fun us -> Int64.of_float (us *. 1000.)) times)
+ else emit_samples (Array.map (fun us -> Int64.of_float (us *. 1000.)) times)
 """ + s[s.rindex('let () ='):]
     else:
         s = (folder/'quickhull/hull.ml').read_text()
@@ -54,7 +54,7 @@ def code(kind):
         s = s.replace('let now=Mtime_clock.elapsed_ns in','let now=stamp in\n   let samples=ref [] in')
         s = s.replace('else Printf.printf "%Ld " !total in','else samples := !total :: !samples in')
         s = s[:s.index('   if mode="check" then Printf.printf')]+"""   if mode="check" then (remember picks; publish !schedule)
-   else emit (Array.of_list (L.rev !samples)) in
+   else emit_samples (Array.of_list (L.rev !samples)) in
 """ + s[s.index(' assert(mode="check"'):]
     return prelude+s.replace('Sys.argv','args')
 
