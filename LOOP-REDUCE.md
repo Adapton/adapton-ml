@@ -41,6 +41,18 @@ A leaf reads no predecessor. A merge gets the left destination and then the prec
 - [ ] Compare the same inputs with `reduce_up` for time, retained space and callback counts. Include edits that split or remove a chunk before specifying dynamic layouts.
 - [ ] Agree on symbol derivation and evaluation order. Capture complete histories for the small cases in each Core language, with no timing thresholds.
 
+## What can be specialized?
+
+[Report 33](https://adapton.github.io/adapton-reports/033/) separates a fixed layout from proof that a name is private. Here the midpoint tree fixes the order of the combines. Ordinary Loop adds a second tree to schedule the steps, with a named destination at every step. The two trees need not follow the same paths.
+
+Compare the Loop schedule with a direct midpoint tree of ordinary thunks before changing the engine. Both memoize independent leaves. A third control uses `Level_tree.reduce_up` with the same grouping but immediate leaves. The Fixed tree changes the engine too. Settled and Indexed use flat rows and rely on the stronger assumptions of the [fixed reduction study](https://github.com/Adapton/adapton-reports/tree/main/reports/032/reductions).
+
+Run `python3 tools/report030/loop_reductions.py 512 1` with the dependencies in [the workflow](.github/workflows/loop_reductions.yml). It reuses the existing 16-row workload, checks every output against a fresh sum and compares edit and answer traces across native OCaml and Chrome. Compare widths 32 and 512 with one and eight edits per row through batch 128. Each eighth batch changes quantized inputs. Addition makes this a scheduling test. Keep the ordered concatenation regression for noncommutative combines.
+
+For a local pilot on OCaml 5.3, width 512 and one edit per row, the first value-changing batch on seed 17 had 160 reevaluations on both Loop and the ordinary direct tree. Loop signaled 976 edges and the direct tree signaled 160. Compare cumulative cost and retained space as well as callback counts.
+
+Keep the current constructor experimental. A direct implementation needs a plan that exposes its result without exposing schedule positions through `replace` and `value_after`. Before hiding destinations, exclude external readers and names reconstructed by other code. Before specializing child demands, establish their order and independence. A fixed array alone says nothing about the reads inside a leaf callback. Preserve ordinary Loop behavior for observable intermediate destinations. Test a second reader, a reconstructed name and a changing leaf dependency separately.
+
 ## Open questions for quadtree construction
 
 [Report 018](https://adapton.github.io/adapton-reports/018/) studies spatial queries. [Report 019](https://adapton.github.io/adapton-reports/019/) studies construction. Keep the following decisions open until we can compare the alternatives.

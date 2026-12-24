@@ -149,6 +149,8 @@ let kept_removals ?seed n k sticky_above order =
 
 let () =
   test "the sort sorts and repairs correctly" (fun () -> kept_removals 3000 4 8 [ 5; 777; 1500; 2999; 1 ]);
+  test "repeated removals within large sort leaves agree with a fresh full sort" (fun () ->
+      kept_removals ~seed:3 2048 10 8 (Stdlib.List.init 24 (fun i -> i + 1)));
   test "a demand reaches a prefix of the sorted output" (fun () ->
       let raw, _, sorted = setup 3000 4 8 in
       let want = Array.map snd raw in

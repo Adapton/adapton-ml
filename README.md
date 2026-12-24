@@ -1,6 +1,8 @@
 # adapton-ml
 
-Adapton is an OCaml library for incremental computation. Give a computation a name, change an input, then ask for the answer again. Adapton tracks what each computation read so it can reuse work that still holds.
+[Run the type checker and explore the experiment drivers](EXAMPLES.md)
+
+Adapton is a OCaml library for incremental computation. Give a computation a name, change an input, then ask for the answer again. Adapton tracks what each computation read so it can reuse work that still holds.
 
 **[Watch one edit](https://adapton.github.io/adapton-reports/023/#quickhull-movie)** · **[Explore crossover data](https://adapton.github.io/adapton-reports/012/#cumulative)** · **[OCaml in the browser](https://adapton.github.io/adapton-reports/028/#results)** · **[All reports](https://adapton.github.io/adapton-reports/)**
 
@@ -60,7 +62,7 @@ For counts, take snapshots before the edit, after the edit and after the next de
 
 ## Combine independent chunks
 
-[Loop.reduce](LOOP-REDUCE.md) builds a balanced reduction over fixed, named inputs. The example shows how to edit one cell and demand the sum again. Use this experimental helper when each leaf can compute its partial answer independently.
+[Loop.reduce](LOOP-REDUCE.md) builds a balanced reduction over fixed, named inputs. The example shows how to edit one cell and demand the sum again.
 
 ## Develop and reproduce
 

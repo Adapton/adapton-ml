@@ -1,0 +1,39 @@
+--- engine.ml
++++ engine.ml
+@@ -63,0 +64 @@
++  | PutForce of node * value
+@@ -462,0 +464 @@
++    | PutForce _ -> assert false (* History uses separate edges. *)
+@@ -642 +644 @@
+-      (fun x -> match x.action with Get _ | Forced _ | Forcing _ -> true | Put _ -> x.source != nowhere)
++      (fun x -> match x.action with Get _ | Forced _ | Forcing _ | PutForce _ -> true | Put _ -> x.source != nowhere)
+@@ -671 +673 @@
+-                | Forced _ | Forcing _ -> true
++                | Forced _ | Forcing _ | PutForce _ -> true
+@@ -888,0 +891,7 @@
++        | PutForce (a,seen) -> (
++            match edge.target.node with
++            | N_thunk tt when alloc_same a edge.target.node ->
++                let v = force_inner edge [] edge.target tt in
++                same_value v seen && not (thunk_dirty edge.target)
++                && alloc_same a edge.target.node
++            | _ -> false)
+@@ -1034 +1043,17 @@
+-let memo name f arg = force (thunk name f arg)
++let memo name f arg =
++  if !e.history_on || observing () then force (thunk name f arg)
++  else (
++    let id = resolve name in
++    let body = { f = Obj.repr f; arg = Obj.repr arg } in
++    let node = N_thunk {body; space = !e.space; result=None; result_meta=0; trace=[||]} in
++    (* Suppress only the separate allocation record. Install the combined
++       reader before evaluation and complete its observation on return. *)
++    put_node ~poke:true id node;
++    if !counting then st.puts <- st.puts + 1;
++    let s = slot_find id in
++    let t = thunk_of s in
++    let edge = new_edge s !e.meta (Forcing []) in
++    let v = force_inner edge [] s t in
++    edge.action <- PutForce (node,v);
++    if !counting then st.forces <- st.forces + 1;
++    Obj.obj v)
