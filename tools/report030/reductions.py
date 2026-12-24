@@ -107,7 +107,14 @@ def main(width, k, clients=clients, variant=variant):
                     assert trace == reference, (method,env,seed)
                     if not method.endswith('peer'):
                         assert checks.setdefault(method,counts)==counts
-            assert checks['settled']==checks['indexed']
+            if 'slotbits' in checks:
+                # Private slots bypass named puts. All other engine work must match.
+                def without_puts(counts):
+                    return [row.split(',',1)[1] for row in counts.rstrip(';').split(';')]
+                for m in ('slots','labelled','slotbits'):
+                    assert without_puts(checks[m]) == without_puts(checks['direct'])
+            else:
+                assert checks['settled']==checks['indexed']
             if 'bits' in checks:
                 assert checks['direct']==checks['bits']
             for method,counters in checks.items():
