@@ -59,13 +59,13 @@ def code(kind):
     return prelude+s.replace('Sys.argv','args')
 
 
-def main(case):
+def main(case, methods=None, generator=code):
     from browser import browser, directory, root, sync_playwright
     kind,n,steps = settings[case]
-    methods = ['adapton','peer'] + (['structural'] if kind=='quad' else [])
+    methods = methods or ['adapton','peer'] + (['structural'] if kind=='quad' else [])
     work = root/directory
     work.mkdir(exist_ok=True)
-    (work/'webmore.ml').write_text(browser+code(kind))
+    (work/'webmore.ml').write_text(browser+generator(kind))
     (work/'dune').write_text('(executable (name webmore) (modes js) (libraries adapton incremental js_of_ocaml))')
     target = directory/'webmore.bc.js'
     sp.run(['dune','build','--profile','release',str(target)],cwd=root,check=True)
