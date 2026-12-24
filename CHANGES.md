@@ -1,4 +1,8 @@
-## 0.3.0 (unreleased)
+## 0.3.2 (unreleased)
+
+- After a single removal in merge sort, reuse unchanged value and symbol pairs in a freshly sorted leaf. Other thunk results and engine equality are unchanged.
+
+## 0.3.0
 
 This release targets [Adapton standard v8](https://github.com/Adapton/adapton-consensus/blob/v8/standard/release-v8.md).
 The changes below build on the 0.2.0 work described next. For users upgrading from opam 0.1.0, both sections apply.
