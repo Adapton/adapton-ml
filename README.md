@@ -62,7 +62,7 @@ For counts, take snapshots before the edit, after the edit and after the next de
 
 ## Combine independent chunks
 
-[Loop.reduce](LOOP-REDUCE.md) builds a balanced reduction over fixed, named inputs. The example shows how to edit one cell and demand the sum again.
+[Reduction.make](LOOP-REDUCE.md) builds a balanced reduction over fixed, named inputs. The example shows how to edit one cell and demand the sum again.
 
 ## Develop and reproduce
 
