@@ -56,9 +56,9 @@ let measure input build =
 """
 
 
-def space_source(js):
+def space_source(js, generator=code):
     from browser import browser, native as header
-    s = code('reverse')
+    s = generator('reverse')
     a = s.index(' let times=Array.make')
     b = s.index(' let owner=',a)
     c = s.index(' for e=0 to 128 do',b)
@@ -70,13 +70,13 @@ def space_source(js):
             '  ask() in step,(edit,ask,inspect,owner,chunks))\n'+s[s.rindex('let () ='):])
 
 
-def space():
+def space(methods=methods, generator=code):
     from browser import root, directory, sync_playwright
     from prefix_space import web as sample
     work = root/directory
     rules = []
     for name,mode,lib in [('webspace','js','js_of_ocaml'),('nativespace','exe','mtime.clock.os')]:
-        (work/(name+'.ml')).write_text(space_source(mode=='js'))
+        (work/(name+'.ml')).write_text(space_source(mode=='js', generator))
         rules.append(f'(executable (name {name}) (modules {name}) (modes {mode}) (libraries adapton incremental {lib}))')
     (work/'dune').write_text('\n'.join(rules))
     sp.run(['dune','build','--profile','release',directory/'webspace.bc.js',directory/'nativespace.exe'],cwd=root,check=True)
