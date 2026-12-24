@@ -50,10 +50,10 @@ def code(kind):
     return s.replace(dispatch, 'if args.(5)="level" then shaped true else if args.(5)="peer" then shaped false else if inc then incremental else plain').replace('let ys=inspect()in', check+'let ys=inspect()in')
 
 
-def native():
+def native(methods=methods, generator=code):
     from browser import native as header, root, directory
     work = root/directory
-    (work/'matched.ml').write_text(header+code('reverse'))
+    (work/'matched.ml').write_text(header+generator('reverse'))
     (work/'dune').write_text('(executable (name matched) (libraries adapton incremental mtime.clock.os))')
     target = directory/'matched.exe'
     sp.run(['dune','build','--profile','release',str(target)],cwd=root,check=True)
