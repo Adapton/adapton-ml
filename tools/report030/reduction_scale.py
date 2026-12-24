@@ -240,8 +240,11 @@ def run(chrome, files, width, k, writes):
 
 if __name__ == '__main__':
     from playwright.sync_api import sync_playwright
-    if sys.argv[1:2] == ['--opening']:
-        import reduction_opening
+    if sys.argv[1:2] in (['--opening'], ['--inputs']):
+        if sys.argv[1] == "--inputs":
+            import reduction_inputs as reduction_opening
+        else:
+            import reduction_opening
         clients = reduction_opening.clients
         baseline = generate
         generate = lambda m, w: reduction_opening.generate(m, w, baseline)

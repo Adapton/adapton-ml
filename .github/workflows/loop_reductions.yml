@@ -2,7 +2,7 @@ name: Loop reduction study
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['tools/report030/reduction_opening.py','tools/report030/reduction_scale.py','tools/report030/reduction_long.py','tools/report030/reductions.py','tools/report030/reduction_repair.py','tools/report030/reduction_roots.py','tools/report030/reduction_baseline/roots.ml','tools/report030/reduction_cost.py','tools/report030/reduction_baseline/slots.ml','src/reduction.ml','src/reduction.mli','tools/report030/reduction_baseline/postorder.ml','tools/report030/loop_reductions.py','tools/report030/settled.ml','tools/report030/wide.ml','tools/report030/wide.py','tools/report030/scope_signaled.py','tools/report030/scope_links.py','tools/report030/scope_equality.ml','tools/report030/scope_equality.py','tools/report030/scope_dynamic.ml','.github/workflows/loop_reductions.yml']
+    paths: ['tools/report030/reduction_inputs.py','tools/report030/reduction_inputs.ml','tools/report030/reduction_opening.py','tools/report030/reduction_scale.py','tools/report030/reduction_long.py','tools/report030/reductions.py','tools/report030/reduction_repair.py','tools/report030/reduction_roots.py','tools/report030/reduction_baseline/roots.ml','tools/report030/reduction_cost.py','tools/report030/reduction_baseline/slots.ml','src/reduction.ml','src/reduction.mli','tools/report030/reduction_baseline/postorder.ml','tools/report030/loop_reductions.py','tools/report030/settled.ml','tools/report030/wide.ml','tools/report030/wide.py','tools/report030/scope_signaled.py','tools/report030/scope_links.py','tools/report030/scope_equality.ml','tools/report030/scope_equality.py','tools/report030/scope_dynamic.ml','.github/workflows/loop_reductions.yml']
 permissions:
   contents: read
 jobs:
@@ -27,10 +27,10 @@ jobs:
           /tmp/browser030/bin/pip install playwright==1.55.0
           google-chrome --version
           opam list --installed
-          opam exec -- /tmp/browser030/bin/python -u tools/report030/reduction_scale.py --opening ${{ matrix.writes }} ${{ matrix.signals }} 65536 1024 4096 16384
+          opam exec -- /tmp/browser030/bin/python -u tools/report030/reduction_scale.py --inputs ${{ matrix.writes }} ${{ matrix.signals }} 65536 1024 4096 16384
         shell: bash
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: reduction-opening-writes-${{ matrix.writes }}-${{ matrix.signals }}
+          name: reduction-inputs-writes-${{ matrix.writes }}-${{ matrix.signals }}
           path: scale-*.log
