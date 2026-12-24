@@ -2,7 +2,7 @@ name: Loop reduction study
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['tools/report030/reduction_repair.py','tools/report030/reduction_roots.py','tools/report030/reduction_baseline/roots.ml','tools/report030/reduction_cost.py','tools/report030/reduction_baseline/slots.ml','src/reduction.ml','src/reduction.mli','tools/report030/reduction_baseline/postorder.ml','tools/report030/loop_reductions.py','tools/report030/settled.ml','tools/report030/wide.ml','tools/report030/wide.py','tools/report030/scope_signaled.py','tools/report030/scope_links.py','tools/report030/scope_equality.ml','tools/report030/scope_equality.py','tools/report030/scope_dynamic.ml','.github/workflows/loop_reductions.yml']
+    paths: ['tools/report030/reduction_long.py','tools/report030/reductions.py','tools/report030/reduction_repair.py','tools/report030/reduction_roots.py','tools/report030/reduction_baseline/roots.ml','tools/report030/reduction_cost.py','tools/report030/reduction_baseline/slots.ml','src/reduction.ml','src/reduction.mli','tools/report030/reduction_baseline/postorder.ml','tools/report030/loop_reductions.py','tools/report030/settled.ml','tools/report030/wide.ml','tools/report030/wide.py','tools/report030/scope_signaled.py','tools/report030/scope_links.py','tools/report030/scope_equality.ml','tools/report030/scope_equality.py','tools/report030/scope_dynamic.ml','.github/workflows/loop_reductions.yml']
 permissions:
   contents: read
 jobs:
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        width: [32, 512]
+        writes: [1, 3]
         signals: [1, 8]
     runs-on: ubuntu-latest
     steps:
@@ -27,10 +27,13 @@ jobs:
           /tmp/browser030/bin/pip install playwright==1.55.0
           google-chrome --version
           opam list --installed
-          opam exec -- /tmp/browser030/bin/python -u tools/report030/loop_reductions.py --repair ${{ matrix.width }} ${{ matrix.signals }} | tee scope.log
-          python3 tools/report030/loop_reductions.py --repair summary < scope.log
+          for width in 1024 4096; do
+            echo "Running width $width"
+            opam exec -- /tmp/browser030/bin/python -u tools/report030/reduction_long.py "$width" ${{ matrix.writes }} ${{ matrix.signals }} > "scope-$width.log"
+            python3 tools/report030/reduction_long.py summary ${{ matrix.writes }} < "scope-$width.log"
+          done
         shell: bash
       - uses: actions/upload-artifact@v4
         with:
-          name: loop-reductions-${{ matrix.width }}-${{ matrix.signals }}
-          path: scope.log
+          name: loop-reductions-writes-${{ matrix.writes }}-${{ matrix.signals }}
+          path: scope-*.log
