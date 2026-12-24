@@ -729,6 +729,107 @@ let () =
       set_mode env_mode)
 
 let () =
+  test "Reduction orders inputs and repairs only affected paths" (fun () ->
+    reset ();
+    let leaves = ref 0 and merges = ref 0 in
+    let leaf c = incr leaves; String.lowercase_ascii (get c) in
+    let combine l r = incr merges; l ^ r in
+    let cells = Array.init 5 (fun i -> cell (Symbol.nat i) (String.make 1 (Char.chr (97+i)))) in
+    let items = Array.mapi (fun i c -> Symbol.nat i, c) cells in
+    let plan = Reduction.make ~name:(sym "ordered") ~empty:"empty" ~leaf ~combine items in
+    let expect value l m =
+      check "ordered result" (Reduction.run plan = value);
+      check "leaf count" (!leaves = l);
+      check "merge count" (!merges = m);
+      leaves := 0; merges := 0
+    in
+    check "lazy" (!leaves = 0 && !merges = 0);
+    expect "abcde" 5 4;
+    expect "abcde" 0 0;
+    put cells.(0) "x"; expect "xbcde" 1 2;
+    put cells.(0) "X"; expect "xbcde" 1 0;
+    put cells.(2) "z"; expect "xbzde" 1 2;
+    put cells.(4) "y"; expect "xbzdy" 1 3;
+    put cells.(0) "a"; put cells.(4) "e"; expect "abzde" 2 4);
+  test "Reduction handles empty and singleton inputs and rejects duplicate names" (fun () ->
+    reset ();
+    let plan name items =
+      Reduction.make ~name:(sym name) ~empty:42 ~leaf:succ ~combine:(+) items
+    in
+    check "empty" (Reduction.run (plan "zero" [||]) = 42);
+    check "one" (Reduction.run (plan "one" [|sym "x", 2|]) = 3);
+    check "duplicate" (match plan "bad" [|sym "x", 2; sym "x", 4|] with
+      | exception Invalid_argument _ -> true
+      | _ -> false))
+
+let () =
+  test "Reduction and Level_tree.reduce_up agree but cache different units" (fun () ->
+    reset ();
+    let x = cell (sym "input-x") "a" and y = cell (sym "input-y") "b" in
+    let count_plan = ref 0 and count_tree = ref 0 in
+    let leaf calls c = incr calls; get c in
+    let plan = Reduction.make ~name:(sym "comparison") ~empty:""
+        ~leaf:(leaf count_plan) ~combine:(^) [|sym "x", x; sym "y", y|] in
+    let symbol = sym "gap" in
+    let left = Lt.leaf_of (sym "left") x and right = Lt.leaf_of (sym "right") y in
+    let input = Lt.Binary {symbol; level=Symbol.level symbol; left; right} in
+    let element _ c = leaf count_tree c and join _ l r = l ^ r in
+    let expect result l t =
+      check "reduction" (Reduction.run plan = result);
+      check "level tree" (Lt.reduce_up input "" element join = result);
+      check "leaf visits" (!count_plan = l && !count_tree = t);
+      count_plan := 0; count_tree := 0
+    in
+    expect "ab" 2 2;
+    expect "ab" 0 0;
+    put x "z"; expect "zb" 1 2)
+
+let () =
+  test "Reduction isolates plans, supports multiple readers and changes leaf dependencies" (fun () ->
+    reset ();
+    let choose = cell (sym "switch") true in
+    let x = cell (sym "a") 3 and y = cell (sym "b") 7 in
+    let visits = ref [] in
+    let leaf i =
+      visits := i :: !visits;
+      if i = 0 then get (if get choose then x else y) else i
+    in
+    let items = Array.init 3 (fun i -> Symbol.nat i, i) in
+    let make name combine = Reduction.make ~name:(sym name) ~empty:0 ~leaf ~combine items in
+    let sum = make "sum" (+) and product = make "product" ( * ) in
+    let reader name = thunk (sym name) Reduction.run sum in
+    let a = reader "reader-a" and b = reader "reader-b" in
+    check "initial sum" (force a = 6 && force b = 6);
+    check "left first, shared" (Stdlib.List.rev !visits = [0;1;2]);
+    check "same labels in another plan" (Reduction.run product = 6);
+    put choose false;
+    visits := [];
+    check "both readers repair" (force b = 10 && force a = 10 && !visits = [0]);
+    put x 20;
+    visits := [];
+    check "obsolete dependency" (force a = 10 && !visits = []);
+    put y 11;
+    check "new dependency" (force a = 14 && force b = 14 && Reduction.run product = 22));
+  test "Reduction agrees with fresh sums through edits and undo in every mode" (fun () ->
+    Stdlib.List.iter (fun mode ->
+      set_mode mode;
+      let xs = Array.init 17 Fun.id in
+      let items = Array.mapi (fun i v -> Symbol.nat i, cell (Symbol.nat i) v) xs in
+      let plan = Reduction.make ~name:(sym "sum") ~empty:0 ~leaf:get ~combine:(+) items in
+      let demand () = check "sum" (Reduction.run plan = Array.fold_left (+) 0 xs) in
+      let edit i value =
+        xs.(i) <- value;
+        put (snd items.(i)) value;
+        demand ()
+      in
+      demand ();
+      for i = 0 to 16 do edit i (100 - i) done;
+      for i = 16 downto 0 do edit i i done;
+      demand ()
+    ) [Timing; Performance; History];
+    set_mode env_mode)
+
+let () =
   if !failures > 0 then (
     Printf.printf "%d failed\n" !failures;
     exit 1)

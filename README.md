@@ -60,6 +60,10 @@ After `force result` returns, call `checkpoint result` in history mode. Export w
 
 For counts, take snapshots before the edit, after the edit and after the next demand. Subtract adjacent snapshots to separate signaling from repair. See [the ten counters](https://github.com/Adapton/adapton-consensus/blob/main/standard/counts-v8.md) and [checkpoint format](https://github.com/Adapton/adapton-consensus/blob/main/standard/settled-v8.md).
 
+## Combine independent chunks
+
+[Reduction.make](LOOP-REDUCE.md) builds a balanced reduction over fixed, named inputs. The example shows how to edit one cell and demand the sum again.
+
 ## Develop and reproduce
 
 Run `dune test` in this checkout. OCaml is one of three Core implementations of the [Adapton standard](https://github.com/Adapton/adapton-consensus). Shared tests compare outputs and normalized histories across Rust, OCaml and Lean.
