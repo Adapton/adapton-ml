@@ -91,3 +91,26 @@ in the library. Keep duplicate checks in the general constructor.
 Use the flat Settled and Indexed reductions and both Incremental layouts
 as additional controls. They change more than construction. Compare
 cumulative time, repair time and total post-collection heap separately.
+
+## Named roots with private descendants
+
+Run the study with the same dependencies as the construction study.
+
+```sh
+python3 tools/report030/loop_reductions.py --roots 512 1 | tee roots.log
+python3 tools/report030/loop_reductions.py --roots summary < roots.log
+```
+
+Cross a private or registered top join with ordinary or fixed private
+traces. The registered join uses a public name directly, with no wrapper.
+Fixed replay checks target, pending state and trace length. The public join
+retains general edges. The single-reader trial additionally compacts
+reverse connections and specializes signaling for private children only.
+Every client loads an isolated engine, including the stock source controls.
+
+Compare answers to a fresh sum, check counts against Direct except for
+initial puts, and verify edge identity throughout the 128 batches. Outside
+timing, resolve a public root from two readers and check edits and undo.
+The same one-session restrictions as the private construction study apply.
+This experiment assumes fixed dependencies and does not implement the
+general Reduction API. Total retained heap includes runtime and inputs.
