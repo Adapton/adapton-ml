@@ -57,11 +57,10 @@ jobs:
           ocaml-compiler: "5.2"
       - name: The OCaml driver, built with this pull request's adapton-ml
         run: |
-          mkdir -p consensus/drivers/ocaml/vendor && ln -s "$PWD/self" consensus/drivers/ocaml/vendor/adapton-ml
           opam install -y dune
-          cd consensus/drivers/ocaml && opam exec -- dune build ./consensus.exe ./typecheck.exe $(test -f listtree.ml && echo ./listtree.exe)
+          cd self && opam exec -- dune build experiments/
       - name: Against the standard
-        run: python3 consensus/tools/run.py --standard --out out --ocaml consensus/drivers/ocaml/_build/default/consensus.exe
+        run: python3 consensus/tools/run.py --standard --out out --ocaml self/_build/default/experiments/consensus.exe
       - name: The report
         if: always()
         run: cat out/report.md >> "$GITHUB_STEP_SUMMARY" || true

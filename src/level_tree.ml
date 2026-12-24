@@ -212,7 +212,69 @@ let leaf_sort (name, (elems : 'x in_chunk), nil, le) =
   sort_by_le le keyed;
   Some { chunk = keyed; name; next = nil }
 
-let leaf_sorted_by name elems nil le = memo (Symbol.call (Symbol.text "chunkSort") name) leaf_sort (name, elems, nil, le)
+(* A removal rebuilds the leaf, but unchanged merges still hold its old
+   pairs. Reuse only pairs whose two fields are physically unchanged.
+   Never substitute an array or a thunk result. *)
+include (struct
+  (* The hint belongs to one immediate memo call in the single-threaded
+     engine. Match the exact argument tuple and consume it before user
+     code runs. Nothing is added to the memo key or retained by the graph. *)
+  let hint = ref None
+
+  let run args =
+    let old = match !hint with
+      | Some (key, prior) when key == Obj.repr args -> hint := None; Some prior
+      | _ -> None in
+    let result = leaf_sort args in
+    (match old, result with
+     | Some prior, Some fresh ->
+         (* Only this function's previous result can supply a hint. *)
+         (match (Obj.obj prior : _ chunk_list) with
+          | Some prev when Array.length prev.chunk = Array.length fresh.chunk + 1 ->
+              let j = ref 0 in
+              for i = 0 to Array.length fresh.chunk - 1 do
+                let x,s = fresh.chunk.(i) in
+                if !j = i && snd prev.chunk.(!j) != s then incr j;
+                let ((y,t) as pair) = prev.chunk.(!j) in
+                if s == t && x == y then fresh.chunk.(i) <- pair;
+                incr j
+              done
+          | _ -> ())
+     | _ -> ());
+    result
+
+  (* chunk_remove preserves the input pairs. Require an exact subsequence
+     with one omission, even for values like signed zeros which may compare
+     equal. A simultaneous replacement takes the ordinary path. *)
+  let deletion before after =
+    let n = Array.length after in
+    let rec scan i skip =
+      i = n ||
+      if before.(i + skip) == after.(i) then scan (i + 1) skip
+      else skip = 0 && scan i 1
+    in
+    Array.length before = n + 1 && scan 0 0
+
+  let leaf_sorted_by name elems nil le =
+    let id = Symbol.call (Symbol.text "chunkSort") name in
+    let args = name, elems, nil, le in
+    match node_find (resolve id) with
+    | Some (N_thunk {body; result = Some prior; _}) when body.f == Obj.repr run ->
+        (* The function identity check establishes the argument and result
+           shapes. Compare input pair identities without decoding the payload. *)
+        let _, before, _, _ = Obj.obj body.arg in
+        if not (deletion before elems) then memo id run args
+        else begin
+          let saved = !hint in
+          hint := Some (Obj.repr args, prior);
+          match memo id run args with
+          | r -> hint := saved; r
+          | exception ex -> hint := saved; raise ex
+        end
+    | _ -> memo id run args
+end : sig
+  val leaf_sorted_by : Symbol.t -> 'a in_chunk -> 'a chunk_list thunk -> ('a -> 'a -> bool) -> 'a chunk_cell option
+end)
 
 (* the [len] elements of [rev], the last first, as an array in order *)
 let array_of_rev len rev =
@@ -434,32 +496,3 @@ let chunk_remove (head : 'x in_chunk List.t cell) (s : Symbol.t) =
         else go (Option.get (List.next ed)) (Some ed)
   in
   go (List.cursor head) None
-
-(** Fused two-output filter on a chunked level tree. A chunk kernel returns
-    two ordered subsequences, possibly empty. Use a distinct space per pass.
-    The kernel must be a stable function with all changing parameters in arg.
-    Retain input gaps with two surviving children, contract unary gaps. *)
-let split_filter ~space kernel arg tree =
-  let rec walk t =
-    match get t with
-    | Empty -> None, None
-    | Element (s, chunk) ->
-        let a,b = memo (Symbol.tag s "split") kernel (arg, chunk) in
-        let leaf tag items =
-          if Array.length items = 0 then None
-          else Some (cell (Symbol.tag s tag) (Element (s, items)))
-        in
-        let l = leaf "keepL" a in
-        l, leaf "keepR" b
-    | Binary {symbol;level;left;right} ->
-        let a,b = walk left in
-        let c,d = walk right in
-        let join tag x y = match x,y with
-          | None,z | z,None -> z
-          | Some left, Some right ->
-              Some (cell (Symbol.tag symbol tag) (Binary {symbol;level;left;right}))
-        in
-        let l = join "gapL" a c in
-        l, join "gapR" b d
-  in
-  within_space space (fun () -> walk tree)

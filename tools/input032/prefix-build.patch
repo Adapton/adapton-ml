@@ -1,0 +1,11 @@
+--- sorts.ml
++++ sorts.ml
+@@ -215,3 +214,0 @@
+-   let rec below i=let u=Symbol.call head (Symbol.nat i) in
+-     if LT.boundary k u then below (i+1) else u in
+-   let first=if offset=1 then below 1 else fst b.base.(0) in
+@@ -219 +216,3 @@
+-     let name=if j=0 then first else s in
++     let rec below i=let u=Symbol.call head (Symbol.nat i) in
++       if LT.boundary k u then below (i+1) else u in
++     let name=if j=0 && offset=1 then below 1 else s in

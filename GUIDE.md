@@ -196,13 +196,11 @@ implementation and in the standard. It is a path of steps applied left to right:
 In history mode, a projected edge's JSON carries `"projection": ".0"`. An edge without a projection writes nothing new,
 so every history that uses no projection is as it was. The standard's `typecheck` experiment uses projected gets.
 
-### Experimental integer predicates and two-output filtering
+### Experimental integer predicates
 
 Use `get_lt weight 5` inside a thunk when it only needs to know whether an integer is below five. Changing the weight from 2 to 4 leaves this observation true. A change to 5 signals the reader. If the weight returns to 4 before demand, repair can validate the read without running the body again. Use `get_gt` or `get_eq` for the other predicates. When the bound is itself a cell, read it inside the same thunk so changes to either input are tracked.
 
-`Level_tree.split_filter ~space kernel arg tree` walks a chunked input and memoizes one kernel call per leaf. The kernel returns two arrays in input order and can omit elements from both. Each output contracts gaps with only one surviving child. Reuse the same space for edits to one pass and choose distinct spaces for independent passes. The traversal still visits the input tree even when every kernel result is cached.
-
-[Report 020](https://adapton.github.io/adapton-reports/020/#comparisons) explores comparison reads. [Report 021](https://adapton.github.io/adapton-reports/021/#pivot-stream) uses two-output filtering in QuickHull. These APIs are OCaml experiments outside the v8 conformance fixtures.
+[Report 020](https://adapton.github.io/adapton-reports/020/#comparisons) motivates these reads. They use ordinary projected Get edges. The integer predicate step is experimental in OCaml. Passing the v8 fixtures does not establish portable predicate support. Before adoption, compare results, signals, repairs and histories across OCaml, Rust and Lean for stable outcomes, crossings, undo before demand and changed bounds. Check the actual predicate and bound separately because the history checker ignores printed projection labels.
 
 ## Hash tries
 
@@ -315,7 +313,6 @@ It prints timings beside the counts, for interest only. For measurements of this
 
 - adapton-rs's engine tests, ported;
 - comparison reads across edits, undone edits and bound changes, including v8 checkpoint values and direct counts;
-- split filtering after a point moves between outputs or drops out of both, checking order and leaf reuse;
 - the symbol hashes against Rust's;
 - the random input against Fumola's;
 - the merge sort, with every repair checked against a sort from scratch after removals kept one after another;
