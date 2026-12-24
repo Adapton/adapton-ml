@@ -56,3 +56,38 @@ Timing includes graph construction and every edit and demand. Space runs separat
 - **Naming.** Compare fixed spatial paths with chunk-local partial indexes. Test objects that straddle one or both seams and disks crossing both axes that miss the origin.
 - **Canonicality.** Separate agreement on answers from agreement on representation and construction history. Compare fresh construction, ordered reduction and explicit maintenance under insertion, removal, replacement and permutation. Check equal final scenes reached by different histories.
 - **Demand and cost.** Include empty buckets that later acquire an object, obsolete readers, changes that preserve the nearest result, and short versus full demand. Measure bucket joins, reads, allocation and retained space before choosing a layout. Keep large performance workloads separate from portable history fixtures.
+
+## Which construction costs are necessary?
+
+Run `python3 tools/report030/loop_reductions.py --construction 512 1 | tee scope.log`
+and `python3 tools/report030/loop_reductions.py --construction summary < scope.log`.
+The [study](tools/report030/reduction_cost.py) keeps the same rows, edits,
+independent leaves and midpoint split. Read adjacent comparisons within a job.
+
+| Method | Change from the preceding row | Assumption |
+|---|---|---|
+| reduction | Merged constructor, new numeric item labels | General named API |
+| reuse | Pass the existing source cell names instead | One distinct cell per item, no reliance on the previous internal names |
+| unique | Omit the duplicate check in the generated benchmark | Each source occurs exactly once by construction |
+| stream | Read the source array directly during construction | Input order is fixed |
+| direct | Use disjoint numeric ranges for sources, leaves and joins | The client controls the whole numeric namespace. This also eliminates row tags and the plan wrapper |
+| bound | Keep the installed slots and force through them | One graph, integer results and no rebinding |
+| labelled | Keep a numeric symbol on each slot but omit registry insertion | Internal thunks have no outside lookups |
+| private | Omit per-thunk symbol construction too | Slot identity suffices for these runs |
+
+The last two controls allocate ordinary thunk records with private slots.
+The benchmark still creates the input cells normally and counts all nodes.
+Check that only the sources enter the registry and that no root
+is evaluated during construction. Compare every answer and all eleven
+operation counters against Direct, except for the bypassed initial puts.
+The leaf and join thunks still use ordinary force, signaling and repair.
+
+The private controls are limited to this driver. They cannot support
+history export, library scratch snapshots, external name reconstruction
+or arbitrary replacement. The current graph copier resolves edges by
+registered name. Sharing a diagnostic label here does not make that safe
+in the library. Keep duplicate checks in the general constructor.
+
+Use the flat Settled and Indexed reductions and both Incremental layouts
+as additional controls. They change more than construction. Compare
+cumulative time, repair time and total post-collection heap separately.

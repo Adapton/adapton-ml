@@ -144,6 +144,12 @@ def measure_space(width, k):
 
 
 if __name__ == '__main__':
+    construction = sys.argv[1:2] == ['--construction']
+    if construction:
+        import reduction_cost
+        clients = reduction_cost.clients
+        reduction_cost.extend(plans)
+        del sys.argv[1]
     if sys.argv[1:] == ['summary']:
         import json
         from statistics import median
@@ -163,6 +169,8 @@ if __name__ == '__main__':
                 repairs.setdefault((env, method, seed), []).append(trace[-1] - trace[0])
         for seed in (17, 42, 73):
             assert counts['direct', seed] == counts['reduction', seed]
+            if construction:
+                reduction_cost.verify(counts, seed)
         for env in ('chrome', 'native'):
             for method in clients:
                 samples = [times[env, method, seed] for seed in (17, 42, 73)]
