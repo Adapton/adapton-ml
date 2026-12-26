@@ -12,10 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: standing
-            flag: ""
-          - label: capacities
-            flag: "--sizes"
+          - label: ordinary
+            flag: "scope100"
+          - label: reach
+            flag: "reach"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,7 +30,7 @@ jobs:
           python3 -m venv /tmp/standing
           /tmp/standing/bin/pip install playwright==1.55.0
           google-chrome --version
-          opam exec -- /tmp/standing/bin/python -u tools/standing/probe.py ${{ matrix.flag }} | tee standing.log
+          opam exec -- /tmp/standing/bin/python -u tools/standing/blocks.py ${{ matrix.flag }} | tee standing.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
