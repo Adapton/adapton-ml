@@ -1,3 +1,3 @@
 (tests
- (names test_adapton counts_v8 repair_regressions memo_repair sort_sharing standing_region)
+ (names test_adapton counts_v8 repair_regressions memo_repair sort_sharing standing_region standing_mixed)
  (libraries adapton str unix))
