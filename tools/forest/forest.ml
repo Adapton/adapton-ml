@@ -417,12 +417,12 @@ let wires =
    of every new link are opened, so there can be no outgoing dependency
    from a cold reader to a live site. Pages never close on undo. *)
 type part = Cold of int * int * int | Live of int * int
-type view = Static of int | Dynamic of int thunk
+type view = Static of int | Dynamic of int
 type region =
   | Range of int * int array array * part list
   | Branch of int * index * index
 and index = region * view
-let read_view = function Static x -> x | Dynamic t -> force t
+let read_view = function Static x -> x | Dynamic id -> force (thunk_at (Symbol.nat (2*n+id)))
 
 let site_tree k page join =
   let pred i = cell_at (Symbol.nat (i+1)) in
@@ -433,12 +433,13 @@ let site_tree k page join =
     weights.(i) + (if j<0 then 0 else site j) in
   let open_record writes a =
     links (fun i j -> if not (Stdlib.List.mem_assoc i writes) then put (pred i) j; ignore (thunk (name i) eval i)) a in
+  let additive = client<>"maximum" in
   let cold a l h =
     let t = ref 0 in
     for x=l to h-1 do
       let v = ref 0 and ids = a.(x) in
       for j=0 to Array.length ids-1 do
-        v := !v + weights.(ids.(j)); t := join !t !v
+        v := !v + weights.(ids.(j)); t := (if additive then plus !t !v else join !t !v)
       done
     done;
     Cold (l,h,!t) in
@@ -461,7 +462,8 @@ let site_tree k page join =
           done; !t) 0 parts in
   let rec promote writes id ((reg,_) as old) ids =
     if ids=[] then old else
-    let node f = Dynamic (thunk (Symbol.nat (2*n+id)) f ()) in
+    let node f =
+      ignore (thunk (Symbol.nat (2*n+id)) f ()); Dynamic id in
     match reg with
     | Branch (cut,l,r) ->
         let left,right = Stdlib.List.partition (fun i -> i<cut) ids in

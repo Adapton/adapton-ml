@@ -109,13 +109,20 @@ def run(chrome,n):
         assert h==sample('chrome','deferred' if pattern=='root' else 'tree' if tree else 'named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
         Path('forest-history.json').write_text(json.dumps(h))
         print('HISTORY matched')
+    history_errors=[]
     if sites:
         k=3
         for m in ['sites','pages','maximum']:
             for env in ['native','chrome']:
                 sample(env,m,'probe',n,0,17,8)
             h=sample('native',m,'history',32,0,17,8)
-            assert h==sample('chrome',m,'history',32,0,17,8)
+            actual=sample('chrome',m,'history',32,0,17,8)
+            if h!=actual:
+                Path(f'forest-history-{m}-native.json').write_text(json.dumps(h))
+                Path(f'forest-history-{m}-chrome.json').write_text(json.dumps(actual))
+                history_errors.append(m)
+                print('HISTORY mismatch',m)
+                continue
             Path(f'forest-history-{m}.json').write_text(json.dumps(h))
             print('PROBE and HISTORY matched',m)
     if polish and n==100000:
@@ -176,6 +183,8 @@ def run(chrome,n):
                 print('TREE' if tree else 'FOREST',json.dumps([env,n,level,m,[c[i] for i in (0,1,4,12,48,120)],repairs,mem,
                       lead(c,fresh),cross,counts]))
 
+
+    assert not history_errors,history_errors
 
 if __name__=='__main__':
     with sync_playwright() as pw:
