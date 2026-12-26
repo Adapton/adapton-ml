@@ -1,0 +1,136 @@
+"""Reuse the polished drivers, including the complete-answer checks.
+Generate the two matched controls from the same peer body to prevent drift."""
+import json
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+
+here = Path(__file__).resolve().parent
+src = here.parent / 'report030'
+sys.path.insert(0, str(src))
+from browser import browser, native, root, finish
+from playwright.sync_api import sync_playwright
+
+
+def controls(body):
+    # The full sort never takes a second demand. Use the physical cutoff.
+    body = body.replace('  I.State.set_max_height_allowed I.State.t 8192;', '')
+    if 'let cutoff_run node=' in body:
+        a = body.index('let cutoff_run node=')
+        b = body.index('let source i', a)
+        body = body[:a] + 'let cutoff_run node=node in ' + body[b:]
+    for name, backend in [('fixed', 'Fixed'), ('eager', 'Scheduled')]:
+        yield f'let {name} =\n let module I = Adapters.{backend} () in\n' + body
+
+
+def driver(case):
+    if case == 'sort':
+        d = src / 'demand'
+        code = (d/'demand.ml').read_text()
+        a = code.index('let run peer =')
+        b = code.index('let ()=match Sys.argv.(3)')
+        body = code[a+len('let run peer ='):b]
+        # Put the instantiation inside the function (after the timer starts).
+        extra = '\n'.join(controls(body))
+        extra = extra.replace('let fixed =','let fixed peer =').replace('let eager =','let eager peer =')
+        pre = 'module Sorts = struct\n' + (d/'sorts.ml').read_text() + '\nend\n'
+        code = code[:b] + extra + code[b:].replace('|"fresh"', '|"fixed"->fixed true|"eager"->eager true|"fresh"')
+        return pre + code
+    code = (src/'polished'/f'{case}.ml').read_text()
+    rev = case == 'reversal'
+    start = 'let peer chunks =' if rev else 'let peer () ='
+    a = code.index(start)
+    b = code.index('let trial' if rev else 'let ()=', a)
+    body = code[a+len(start):b]
+    extra = '\n'.join(controls(body))
+    extra = extra.replace('let fixed =', 'let fixed '+('chunks' if rev else '()')+' =')
+    extra = extra.replace('let eager =', 'let eager '+('chunks' if rev else '()')+' =')
+    code = code[:b] + extra + code[b:]
+    code = code.replace('Sys.argv','args').replace('Sys.time()', 'now()')
+    if rev:
+        code = code.replace('then peer else if inc', 'then peer else if args.(5)="fixed" then fixed else if args.(5)="eager" then eager else if inc')
+        code = code[:code.index(' if mode="time" then (')] + """
+ ignore rep;
+ publish (String.concat " " (Array.to_list (Array.map (Printf.sprintf "%.0f") times)))
+""" + code[code.rindex('let () ='):]
+        return code
+    code = code.replace(';"peer"]',';"peer";"fixed";"eager"]')
+    code = code.replace('then peer() else', 'then peer() else if args.(5)="fixed" then fixed() else if args.(5)="eager" then eager() else')
+    code = code.replace('| "peer"->peer()', '| "peer"->peer() | "fixed"->fixed() | "eager"->eager()')
+    assert code.count('fixed()') == 1
+    encode = 'x = x' if case=='single' else '(key,op) = key*3+op'
+    return ('let samples = ref [||]\n' + code[:code.rindex(' )times;')]
+            + ' )times; samples := times\nlet encode ' + encode + '\n' + finish)
+
+
+def build():
+    work = here/'generated'
+    work.mkdir(exist_ok=True)
+    cases = ['single','scope','reversal','sort']
+    rules, targets = [], []
+    adapters = 'module Adapters = struct\n'+(here/'adapters.ml').read_text()+'\nend\n'
+    check = 'let () = let b=ref false in assert (b:=true;true); if not !b then failwith "assertions off"\n'
+    for case in cases:
+        for env, prefix, lib, ext, mode in [
+                ('native',native,'mtime.clock.os','.exe','exe'),
+                ('chrome',browser,'js_of_ocaml','.bc.js','js')]:
+            if case=='sort' and env=='chrome':
+                continue # the original packed sort keys exceed the JS integer range
+            name = env+case
+            code = (prefix if case!='sort' else '') + check + adapters + driver(case)
+            (work/(name+'.ml')).write_text(code)
+            rules.append(f'(executable (name {name}) (modules {name}) (modes {mode}) (libraries adapton incremental {lib}))')
+            targets.append(str(work.relative_to(root)/(name+ext)))
+    (work/'dune').write_text('\n'.join(rules))
+    sp.run(['dune','build','--profile','release',*targets],cwd=root,check=True)
+    return root/'_build/default'/work.relative_to(root)
+
+
+def run(chrome, folder, case):
+    sort = case=='sort'
+    scope = case in ('scope','single')
+    n = 100000 if sort else 50000
+    clients = ['fresh','fixed','eager'] + (['general','bespoke'] if scope else ['adapton']) + ['incremental' if sort else 'peer']
+    for env in (['native'] if sort else ['native','chrome']):
+        if env=='chrome':
+            script=(folder/(env+case+'.bc.js')).read_text()
+        for seed in ([17,42,73] if scope else [12345,12346,12347]):
+            def sample(client,mode):
+                if sort:
+                    args = [str(seed),'100',client,mode]
+                elif scope:
+                    args = [mode,str(n),'9',str(seed),client,'8' if case=='scope' else '1']
+                else:
+                    args = [mode,str(n),str(seed),'0',client]
+                if env=='native':
+                    return sp.check_output([folder/(env+case+'.exe'),*args],text=True).strip()
+                page=chrome.new_page()
+                try:
+                    errors=[]
+                    page.on('pageerror',lambda err:errors.append(str(err)))
+                    page.evaluate('s=>{globalThis.benchArgs=s}', ' '.join([case]+args))
+                    page.add_script_tag(content=script)
+                    result=page.evaluate('globalThis.benchResult')
+                    assert result and not errors, (args,errors)
+                    return result
+                finally:
+                    page.close()
+            checks=[sample(c,'check') for c in clients]
+            if scope:
+                assert len(set(checks))==1
+            print('CHECK',case,env,seed)
+            for i in range(len(clients)):
+                for c in clients[i:]+clients[:i]:
+                    values=[int(x)/(1000 if sort else 1) for x in sample(c,'time').split()]
+                    assert len(values)==129 and values==sorted(values) and values[0]>0
+                    print('TIMES',json.dumps([case,n,env,seed,i,c,values]))
+
+
+if __name__=='__main__':
+    folder=build()
+    with sync_playwright() as pw:
+        chrome=pw.chromium.launch(executable_path=shutil.which('google-chrome'))
+        for case in ['single','scope','reversal','sort']:
+            run(chrome,folder,case)
+        chrome.close()

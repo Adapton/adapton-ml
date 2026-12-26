@@ -1,0 +1,170 @@
+(* One region has one demand set. Static heights avoid dynamic cycle
+   checks. The ordinary thunk owns the ordered trace of boundary reads. *)
+type region = {
+  engine : Engine.engine;
+  clock : int Engine.cell;
+  mutable epoch : int;
+  mutable sealed : bool;
+  mutable running : bool;
+  mutable broken : bool;
+  mutable buckets : job list array;
+  mutable high : int;
+  mutable sources : job list;
+  mutable count : int;
+}
+and job = {
+  region : region;
+  rank : int;
+  children : job list;
+  mutable parents : job list;
+  mutable active : bool;
+  mutable queued : bool;
+  mutable run : unit -> unit;
+}
+
+type 'a t = { job : job; mutable cached : 'a option }
+type 'a input = { src : 'a t; pending : 'a ref }
+type group = { state : Engine.engine; mutable roots : (unit -> unit) list }
+type 'a observer = {
+  group : group; root : 'a Engine.thunk; demand : unit -> unit; mutable live : bool
+}
+
+let check r =
+  if r.engine != !Engine.e || r.broken || r.running then
+    invalid_arg "Eager: wrong engine, failed or reentrant region"
+
+let editor r =
+  check r;
+  if r.engine.stack <> [] then invalid_arg "Eager: editor operation inside a thunk"
+
+let create ~clock =
+  let engine = !Engine.e in
+  if engine.stack <> [] then invalid_arg "Eager.create inside a thunk";
+  {engine; clock=Engine.cell clock 0; epoch=0; sealed=false; running=false;
+   broken=false; buckets=[||]; high=(-1); sources=[]; count=0}
+
+let enqueue j =
+  if j.active && not j.queued then (
+    let r = j.region in
+    j.queued <- true;
+    r.buckets.(j.rank) <- j :: r.buckets.(j.rank);
+    r.high <- max j.rank r.high)
+
+let cached t = Option.get t.cached
+let height t = t.job.rank
+let evaluations r = r.count
+
+let make region children compute =
+  editor region;
+  if region.sealed then invalid_arg "Eager: sealed region";
+  let rank = Stdlib.List.fold_left (fun h j -> max h (j.rank+1)) 0 children in
+  let job = {region; rank; children; parents=[]; active=false; queued=false;
+             run=ignore} in
+  let t = {job; cached=None} in
+  job.run <- (fun () ->
+    region.count <- region.count+1;
+    let v = compute () in
+    match t.cached with
+    | Some old when old == v -> ()
+    | _ -> t.cached <- Some v; Stdlib.List.iter enqueue job.parents);
+  t
+
+let input r v =
+  let pending = ref v in
+  {pending; src=make r [] (fun () -> !pending)}
+let watch x = x.src
+
+let set x v =
+  let j = x.src.job in
+  let r = j.region in
+  editor r;
+  if !(x.pending) != v then (
+    x.pending := v;
+    if j.active then (
+      enqueue j;
+      r.epoch <- r.epoch + 1;
+      Engine.put r.clock r.epoch))
+
+let import r read =
+  let t = make r [] read in
+  r.sources <- t.job :: r.sources;
+  t
+
+let map x ~f = make x.job.region [x.job] (fun () -> f (cached x))
+let map2 x y ~f =
+  if x.job.region != y.job.region then invalid_arg "Eager.map2: mixed regions";
+  make x.job.region [x.job;y.job] (fun () -> f (cached x) (cached y))
+
+let all = function
+  | [] -> invalid_arg "Eager.all: empty"
+  | x::_ as xs ->
+      let r = x.job.region in
+      let children = Stdlib.List.map (fun t ->
+        if t.job.region != r then invalid_arg "Eager.all: mixed regions"; t.job) xs in
+      make r children (fun () -> Stdlib.List.map cached xs)
+
+let settle r result =
+  check r;
+  r.running <- true;
+  try
+    ignore (Engine.get r.clock);
+    (* Refresh every imported observation to rebuild this thunk's trace.
+       Owned inputs are queued directly by set. *)
+    Stdlib.List.iter enqueue r.sources;
+    let i = ref 0 in
+    while !i <= r.high do
+      let jobs = r.buckets.(!i) in
+      r.buckets.(!i) <- [];
+      Stdlib.List.iter (fun j -> j.queued <- false; j.run ()) jobs;
+      incr i
+    done;
+    r.high <- -1;
+    r.running <- false;
+    cached result
+  with exn ->
+    r.running <- false; r.broken <- true; raise exn
+
+let thunk ~name result =
+  let r = result.job.region in
+  editor r;
+  if r.sealed then invalid_arg "Eager: already exported";
+  r.sealed <- true;
+  r.buckets <- Array.make (height result+1) [];
+  let rec activate j =
+    if not j.active then (
+      j.active <- true;
+      Stdlib.List.iter (fun child ->
+        child.parents <- j :: child.parents;
+        activate child) j.children;
+      enqueue j) in
+  activate result.job;
+  r.sources <- Stdlib.List.rev (Stdlib.List.filter (fun j -> j.active) r.sources);
+  Engine.thunk name (fun () -> settle r result) ()
+
+let group () = { state = !Engine.e; roots=[] }
+
+let outside g =
+  if g.state != !Engine.e || g.state.stack <> [] then
+    invalid_arg "Eager: observation requires the original editor"
+
+let observe group root =
+  outside group;
+  let demand () = ignore (Engine.force root) in
+  demand ();
+  group.roots <- demand :: group.roots;
+  {group; root; demand; live=true}
+
+let release obs =
+  outside obs.group;
+  if obs.live then (
+    obs.live <- false;
+    obs.group.roots <- Stdlib.List.filter (fun f -> f != obs.demand) obs.group.roots)
+
+let stabilize group =
+  outside group;
+  Stdlib.List.iter (fun demand -> demand ()) (Stdlib.List.rev group.roots)
+
+let value obs =
+  if not obs.live then invalid_arg "Eager: released observer";
+  outside obs.group;
+  Engine.force obs.root
