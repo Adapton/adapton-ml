@@ -9,6 +9,7 @@ import reduction_long as previous
 from reduction_long import driver, repair, sub, batches
 
 clients = ['both', 'compact', 'upward', 'treepeer']
+pairs = {}
 seeds = (17, 42, 73)
 
 compact = r"""let adapton () =
@@ -169,7 +170,7 @@ def run(chrome, files, width, k, writes):
     from prefix_space import web
 
     def sample(env, m, mode):
-        args = [mode, str(width), str(k), str(seed), 'peer' if m == 'treepeer' else 'adapton']
+        args = [mode, str(width), str(k), str(seed), 'peer' if m.endswith('peer') else 'adapton']
         path = files[env, m, mode == 'heap']
         if env == 'native':
             out = sp.check_output([path, *args], text=True).strip()
@@ -204,9 +205,10 @@ def run(chrome, files, width, k, writes):
                     h = sample(env, m, 'heap')
                     heaps[env,m,seed] = h
                     print('HEAP', json.dumps([width,k,writes,seed,env,m,h]), file=log)
-            for rep in range(len(clients)):
+            for rep in range(5 if pairs else len(clients)):
+                offset = (2*rep + seeds.index(seed)) % len(clients) if pairs else rep
                 for env in (['native','chrome'] if (rep+seed)%2 else ['chrome','native']):
-                    for m in clients[rep:] + clients[:rep]:
+                    for m in clients[offset:] + clients[:offset]:
                         t = list(map(int, sample(env, m, 'time').split()))
                         if len(t) == batches+4:
                             a,b,c = t[-3:]
@@ -233,6 +235,9 @@ def run(chrome, files, width, k, writes):
             memory = [median(v)/1e6 for v in zip(*(heaps[env,m,s] for s in seeds))]
             print('SCALE', json.dumps([16*width,k,writes,env,m,
                   [curve[i]/1000 for i in (0,128,512,1024,2048,batches)], repairs, memory]))
+        for m, peer in pairs.items():
+            losses = [i for i,(x,y) in enumerate(zip(curves[m],curves[peer])) if x>=y]
+            print('MATCH', width, env, m, max(losses,default=-1)+1 if batches not in losses else 'none')
         for m in clients[:-1]:
             losses = [i for i,(x,y) in enumerate(zip(curves[m],curves['treepeer'])) if x>=y]
             print('LEAD', width, env, m, max(losses,default=-1)+1 if batches not in losses else 'none')
@@ -240,8 +245,11 @@ def run(chrome, files, width, k, writes):
 
 if __name__ == '__main__':
     from playwright.sync_api import sync_playwright
-    if sys.argv[1:2] in (['--opening'], ['--inputs']):
-        if sys.argv[1] == "--inputs":
+    if sys.argv[1:2] in (['--opening'], ['--inputs'], ['--partial']):
+        if sys.argv[1] == "--partial":
+            import reduction_partial as reduction_opening
+            pairs = reduction_opening.pairs
+        elif sys.argv[1] == "--inputs":
             import reduction_inputs as reduction_opening
         else:
             import reduction_opening
