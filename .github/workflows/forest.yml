@@ -1,0 +1,34 @@
+name: Moving forest
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['tools/forest/**', '.github/workflows/forest.yml']
+permissions:
+  contents: read
+jobs:
+  forest:
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [10000, 50000, 100000, 1000000]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.4.1"
+      - run: opam install -y dune incremental.v0.17.0 js_of_ocaml.6.4.1 mtime.2.2.0
+      - shell: bash
+        run: |
+          python3 -m venv /tmp/forest
+          /tmp/forest/bin/pip install playwright==1.55.0
+          google-chrome --version
+          opam list --installed
+          opam exec -- /tmp/forest/bin/python -u tools/forest/run.py ${{ matrix.size }} tree | tee forest-run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forest-${{ matrix.size }}
+          path: forest-*
