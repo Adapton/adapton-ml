@@ -32,14 +32,17 @@ let heap_session held construct =
 """
 
 
-def build():
-    directory = Path('tools/forest/build_forest')
+def build(markers=False):
+    directory = Path('tools/forest/build_trace' if markers else 'tools/forest/build_forest')
     work = root / directory
     work.mkdir(exist_ok=True)
     rules, paths = [], []
     for name, mode, lib, prefix, suffix in [
         ('reachnative', 'exe', 'mtime.clock.os', native+space, '.exe'),
         ('reachweb', 'js', 'js_of_ocaml', browser+chrome_space, '.bc.js')]:
+        if markers and name=='reachweb':
+            assert 'performance.now()/1000' in prefix
+            prefix=prefix.replace('performance.now()/1000','globalThis.tickForest()/1000')
         (work/(name+'.ml')).write_text(prefix+(here/'forest.ml').read_text())
         rules.append(f'(executable (name {name}) (modules {name}) (modes {mode}) (libraries adapton incremental {lib}))')
         paths.append(directory/(name+suffix))
@@ -66,6 +69,10 @@ def run(chrome,n):
         methods=['scan','tree','split']
     if pattern=='root':
         methods=['scan','deferred','indexed','tree','split','patch']
+    polish = len(sys.argv)>3 and sys.argv[3]=='polish'
+    if polish:
+        assert pattern=='root'
+        methods=['scan','indexed','compact','overlay','split','patch']
     dual='direct' if unit else 'dual'
     seeds = [17,42,73]
 
@@ -93,11 +100,17 @@ def run(chrome,n):
             raise RuntimeError((args,raw))
         return json.loads(raw)
 
-    if n==10000:
+    if n==10000 and not polish:
         h=sample('native','deferred' if pattern=='root' else 'tree' if tree else 'named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
         assert h==sample('chrome','deferred' if pattern=='root' else 'tree' if tree else 'named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
         Path('forest-history.json').write_text(json.dumps(h))
         print('HISTORY matched')
+    if polish and n==100000:
+        for m in ['indexed','compact','overlay']:
+            h=sample('native',m,'history',32,0,17,8)
+            assert h==sample('chrome',m,'history',32,0,17,8)
+            Path(f'forest-history-{m}.json').write_text(json.dumps(h))
+            print('HISTORY matched',m)
     for level in ([3] if pattern=="root" else [1,3,5] if tree else [0] if unit else [1,256] if n==10000 else [256,4096]):
         width,k=(0,level) if tree else (level,1)
         times,heaps,work={},{},{}
@@ -113,10 +126,10 @@ def run(chrome,n):
                             print('DUAL',env,n,width,seed,result if isinstance(result,str) else 'ok')
                             continue
                         a,w,lens=result
-                        if tree and m not in ('scan','patch'):
+                        if tree and m not in ('scan','patch','overlay'):
                             assert sum(lens)==n//4
                             record('sizes',seed,m,env,lens)
-                            if seed==17 and m=='tree' and env=='native':
+                            if seed==17 and m in ('tree','compact') and env=='native':
                                 print('BLOCKS',n,k,len(lens),min(lens),median(lens),max(lens))
                         if answers is None:
                             answers=a
@@ -126,8 +139,8 @@ def run(chrome,n):
                         work[env,m,seed]=w
                         record('check',seed,m,env,a,w,h)
                 print('CHECK',n,width,seed)
-                for rep in range(3):
-                    i=2*rep if pattern=='root' else rep if tree else 3*rep
+                for rep in range(6 if polish and n==100000 else 3):
+                    i=rep if polish and n==100000 else 2*rep if pattern=='root' else rep if tree else 3*rep
                     for m in methods[i:]+methods[:i]:
                         for env in ['native','chrome']:
                             a=sample(env,m,'time',n,width,seed)

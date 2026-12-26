@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        size: [10000, 50000, 100000, 1000000]
+        size: [100000, 1000000, trace]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +26,11 @@ jobs:
           /tmp/forest/bin/pip install playwright==1.55.0
           google-chrome --version
           opam list --installed
-          opam exec -- /tmp/forest/bin/python -u tools/forest/run.py ${{ matrix.size }} root | tee forest-run.log
+          if [[ "${{ matrix.size }}" == trace ]]; then
+            opam exec -- /tmp/forest/bin/python -u tools/forest/trace_spikes.py | tee forest-trace.log
+          else
+            opam exec -- /tmp/forest/bin/python -u tools/forest/run.py ${{ matrix.size }} root polish | tee forest-run.log
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

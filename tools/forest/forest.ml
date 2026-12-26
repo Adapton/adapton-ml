@@ -262,7 +262,7 @@ let blocks k =
   let rec build i j =
     if j=i+1 then (
       let a = Array.sub initial cuts.(i) lengths.(i) in
-      if client="indexed" then Scores (0,cuts.(i),a,M.empty,all score a)
+      if client="indexed" || client="compact" then Scores (0,cuts.(i),a,M.empty,all score a)
       else Leaf (0,cuts.(i),a))
     else let m=(i+j)/2 in
       Fork (0,cuts.(m),build i m,build m j) in
@@ -285,6 +285,59 @@ let rec replace version tree changes =
   | _,Fork (_,cut,a,b) ->
       let l,r = Stdlib.List.partition (fun (s,_) -> s<cut) changes in
       Fork (version,cut,replace version a l,replace version b r)
+(* Same Scores leaves and same K3 cuts as Indexed. Carry the score
+   difference back along the copied spine instead of traversing it again
+   through a tree of child memos. Only the stable command root is a thunk. *)
+let rec opening = function
+  | Scores (_,_,_,_,v) -> v
+  | Fork (_,_,l,r) -> plus (opening l) (opening r)
+  | Leaf _ -> assert false
+
+let rec adjust version tree s next =
+  match tree with
+  | Scores (_,lo,a,patches,total) ->
+      let base = a.(s-lo) in
+      let prev = match M.find_opt s patches with
+        | Some v -> v | None -> base in
+      let patches =
+        if next=base then M.remove s patches else M.add s next patches in
+      let d = score next - score prev in
+      Scores (version,lo,a,patches,plus total d),d
+  | Fork (_,cut,a,b) ->
+      if s<cut then (
+        let a,d = adjust version a s next in Fork (version,cut,a,b),d)
+      else (
+        let b,d = adjust version b s next in Fork (version,cut,a,b),d)
+  | Leaf _ -> assert false
+
+let command start advance =
+  let cmd = cell (Symbol.text "edit") (0,start,[]) in
+  let root = thunk (Symbol.text "answer") (fun () ->
+    let epoch,base,changes = get cmd in
+    Stdlib.List.fold_left (advance epoch) base changes) () in
+  let current = ref start and version = ref 0 and pending = ref false in
+  let submit changes =
+    if !pending then invalid_arg "demand before the next edit";
+    incr version; pending := true;
+    put cmd (!version,!current,changes) in
+  let demand () =
+    let result = force root in
+    current := result; pending := false; snd result in
+  submit,demand
+
+let compact k =
+  let t = blocks k in
+  command (t,opening t) (fun epoch (base,total) (s,next) ->
+    let tree,d = adjust epoch base s next in tree,plus total d)
+
+(* Stronger specialization. Only the immutable input and changed slots
+   are needed if the sole observable answer is an additive scalar. *)
+let overlay () =
+  command (M.empty,all score initial) (fun _ (map,total) (s,next) ->
+    let prev = match M.find_opt s map with Some v -> v | None -> initial.(s) in
+    let map = if next=initial.(s) then M.remove s map else M.add s next map in
+    map,plus total (score next - score prev))
+
 let tree_client k =
   let start = blocks k in
   let current = ref start and version = ref 0 in
@@ -348,6 +401,8 @@ let tree_client k =
   | _ -> invalid_arg client
 
 let create () =
+  if client="compact" then compact (int 8) else
+  if client="overlay" then overlay () else
   if client="tree" || client="split" || client="deferred" || client="indexed" then tree_client (int 8) else
   if width=0 then unit_client () else
   if client="fresh" then fresh () else
