@@ -16,7 +16,7 @@ def generate(case):
         'Standing.observe_reader group t')
     extra = ''
     for route in routes[2:]:
-        body = code[a:b].replace('let standing () =','let '+route+' () =')
+        body = code[a:b].replace('let standing () =','let via_'+route+' () =')
         if route=='direct':
             body = body.replace('Mixed ()','Direct ()').replace('force (fst root)','(fst root) ()')
         else:
@@ -27,8 +27,8 @@ def generate(case):
         extra += body
     code = code[:b]+adapter+extra+code[b:]
     code = code.replace(';"standing"]',';"standing";"export";"direct";"local"]')
-    code = code.replace('| "standing"->standing()', '| "standing"->standing() | "export"->export() | "direct"->direct() | "local"->local()')
-    code = code.replace('then standing() else','then standing() else if args.(5)="export" then export() else if args.(5)="direct" then direct() else if args.(5)="local" then local() else')
+    code = code.replace('| "standing"->standing()', '| "standing"->standing() | "export"->via_export() | "direct"->via_direct() | "local"->via_local()')
+    code = code.replace('then standing() else','then standing() else if args.(5)="export" then via_export() else if args.(5)="direct" then via_direct() else if args.(5)="local" then via_local() else')
     assert code.count('editor :=')==5 and 'direct()' in code and 'observe_reader' in code
     return code
 
