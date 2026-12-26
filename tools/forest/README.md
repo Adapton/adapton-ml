@@ -17,14 +17,14 @@ With Playwright installed in the Python environment and google-chrome on PATH, r
 
 ```sh
 for n in 10000 50000 100000 1000000; do
-  for workload in tree linked sites segments; do
+  for workload in root tree linked sites segments; do
     opam exec -- python3 -u tools/forest/run.py "$n" "$workload"
   done
 done
 ```
 
 Each invocation builds both binaries and writes JSONL traces to the working
-directory. The default workflow runs tree. The other schedules can be
+directory. The default workflow runs root. The other schedules can be
 repeated with the same command. Use an empty working directory for each
 run if retaining previous traces and the small history export.
 
@@ -77,3 +77,56 @@ Incremental split client builds the same tree, updates only changed
 leaves and stabilizes. Both compute short paths inside a leaf, so this
 is a second solution to the same demand, not a test of individual binds.
 The TREE records use the FOREST schema with level in the width field.
+
+## Constant-time submission
+
+Run the root schedule with the same size argument. It uses linked edits,
+K3 and the original scan, tree, split and patch controls. Deferred and
+Indexed both submit one immutable command containing an epoch, the last
+snapshot handle and at most two replacement slots. The epoch changes on
+every edit, including undo. Demand one stable root before the next edit.
+The driver retains the snapshot returned alongside the requested sum.
+All path copying happens inside the demand and counts toward elapsed time.
+Deferred copies affected leaf arrays. Indexed keeps per-leaf replacements
+in a persistent map and adjusts that leaf's sum. Restoration drops a map
+entry when the original path returns. Both use memoized subtree sums.
+These are specialized clients for explicit slot edits and an additive
+answer. They do not expose per-site dependency reversals to the engine.
+
+## Independent sites under a single root
+
+Run `python tools/forest/run.py 100000 root sites` or replace the size
+with 1000000. The generator translates the same linked trace to changed
+(site, predecessor) pairs before timing. Only the generator and oracle see
+the replacement slots. A reversal submits four writes and an exchange two.
+A single named cell receives the batch and previous directory handle.
+Demand the stable root after each command. The driver never updates a sum.
+
+Initially site IDs are stored densely in independent records of four.
+This layout lets the first fold scan immutable ranges without materializing
+a million thunks. The first edit touching an endpoint promotes its original
+storage record, including unchanged readers. Every new cross-record link
+opens both endpoints. Every remaining cold record is therefore isolated.
+Active sites read their guard and force the named predecessor. They stay
+live through undo. Cold ranges split by rescanning, without subtraction.
+A persistent K3 tree combines old cold folds and live site results.
+
+Sites copies the original K3 chunks. Views keeps the same boundaries as
+slices of the immutable input. Inline also groups four binary reduction
+levels between memoization points. Pages is an alternate promotion unit
+of four initial records. Unbounded growth of the live set, arbitrary
+initial layouts, cycles and large fan-out are outside the timing claim.
+
+For correctness, probe single-link writes, branching, a reversed dependency
+between distant groups, repeat demands and restoration. Compare both sum
+and maximum to fresh traversal of the actual predecessor array. The driver
+also compares 32-site Histories and checks every timed workload separately
+against the reverse oracle. The two specialized timing controls, Compact
+and Incremental Patch, still consume whole replacement slots.
+
+The last sites sweep varies how often the builder calculates a symbol
+level. Inline checks every 128th record at K3. K1 checks every 512th
+record at level 1. Both target 1,024 records per leaf. Regular uses a
+fixed width of 1,024 as an ungraded control. Inspect the sizes rows for
+each client, since the actual number and distribution of leaves differ.
+The sweep keeps fresh scan, copied Sites and JSI Patch for comparison.

@@ -5,7 +5,7 @@ module I = Incremental.Make ()
 module M = Stdlib.Map.Make(Int)
 let int i = int_of_string args.(i)
 let mode,client,n,width,seed,steps = args.(1),args.(2),int 3,int 4,int 5,int 6
-let linked = Array.length args>7 && (args.(7)="linked" || args.(7)="tree")
+let linked = Array.length args>7 && (args.(7)="linked" || args.(7)="tree" || args.(7)="root")
 let paths = max 2 (n / (4*max 1 width))
 let segments = 4*paths
 let lo i = i*(n/segments) + min i (n mod segments)
@@ -248,24 +248,44 @@ let sizes = ref []
 type forest =
   | Leaf of int * int * int array array
   | Fork of int * int * forest * forest
+  | Scores of int * int * int array array * int array M.t * int
 
+let grouped = client="inline" || client="k1" || client="regular"
+let slices = client="views" || grouped
 let blocks k =
   let starts = ref [paths] in
-  for i=(paths-1)/128 downto 1 do
-    if Symbol.whole_level (Symbol.nat i)>=k then starts := i*128 :: !starts
+  (* Same expected width, different numbers of boundary probes. *)
+  let stride,level = match client with
+    | "k1" -> 512,1
+    | "regular" -> 1024,0
+    | _ -> 128,k in
+  for i=(paths-1)/stride downto 1 do
+    if level=0 || Symbol.whole_level (Symbol.nat i)>=level then
+      starts := i*stride :: !starts
   done;
   let cuts = Array.of_list (0 :: !starts) in
   let count = Array.length cuts - 1 in
   let lengths = Array.init count (fun i -> cuts.(i+1)-cuts.(i)) in
   if mode="check" then sizes := Array.to_list lengths;
   let rec build i j =
-    if j=i+1 then Leaf (0,cuts.(i),Array.sub initial cuts.(i) lengths.(i))
+    if j=i+1 then (
+      let a = if slices then initial else Array.sub initial cuts.(i) lengths.(i) in
+      if client="indexed" || client="compact" then Scores (0,cuts.(i),a,M.empty,all score a)
+      else Leaf (0,cuts.(i),a))
     else let m=(i+j)/2 in
       Fork (0,cuts.(m),build i m,build m j) in
   build 0 count
 let rec replace version tree changes =
   match changes,tree with
   | [],_ -> tree
+  | _,Scores (_,lo,a,patches,total) ->
+      let apply_one (map,t) (s,next) =
+        let prev = match M.find_opt s map with
+          | Some v -> v | None -> a.(s-lo) in
+        let map = if next=a.(s-lo) then M.remove s map else M.add s next map in
+        map,plus t (score next-score prev) in
+      let patches,v = Stdlib.List.fold_left apply_one (patches,total) changes in
+      Scores (version,lo,a,patches,v)
   | _,Leaf (_,lo,a) ->
       let b = Array.copy a in
       Stdlib.List.iter (fun (s,v) -> b.(s-lo) <- v) changes;
@@ -273,6 +293,59 @@ let rec replace version tree changes =
   | _,Fork (_,cut,a,b) ->
       let l,r = Stdlib.List.partition (fun (s,_) -> s<cut) changes in
       Fork (version,cut,replace version a l,replace version b r)
+(* Same Scores leaves and same K3 cuts as Indexed. Carry the score
+   difference back along the copied spine instead of traversing it again
+   through a tree of child memos. Only the stable command root is a thunk. *)
+let rec opening = function
+  | Scores (_,_,_,_,v) -> v
+  | Fork (_,_,l,r) -> plus (opening l) (opening r)
+  | Leaf _ -> assert false
+
+let rec adjust version tree s next =
+  match tree with
+  | Scores (_,lo,a,patches,total) ->
+      let base = a.(s-lo) in
+      let prev = match M.find_opt s patches with
+        | Some v -> v | None -> base in
+      let patches =
+        if next=base then M.remove s patches else M.add s next patches in
+      let d = score next - score prev in
+      Scores (version,lo,a,patches,plus total d),d
+  | Fork (_,cut,a,b) ->
+      if s<cut then (
+        let a,d = adjust version a s next in Fork (version,cut,a,b),d)
+      else (
+        let b,d = adjust version b s next in Fork (version,cut,a,b),d)
+  | Leaf _ -> assert false
+
+let command start advance =
+  let cmd = cell (Symbol.text "edit") (0,start,[]) in
+  let root = thunk (Symbol.text "answer") (fun () ->
+    let epoch,base,changes = get cmd in
+    Stdlib.List.fold_left (advance epoch) base changes) () in
+  let current = ref start and version = ref 0 and pending = ref false in
+  let submit changes =
+    if !pending then invalid_arg "demand before the next edit";
+    incr version; pending := true;
+    put cmd (!version,!current,changes) in
+  let demand () =
+    let result = force root in
+    current := result; pending := false; snd result in
+  submit,demand
+
+let compact k =
+  let t = blocks k in
+  command (t,opening t) (fun epoch (base,total) (s,next) ->
+    let tree,d = adjust epoch base s next in tree,plus total d)
+
+(* Stronger specialization. Only the immutable input and changed slots
+   are needed if the sole observable answer is an additive scalar. *)
+let overlay () =
+  command (M.empty,all score initial) (fun _ (map,total) (s,next) ->
+    let prev = match M.find_opt s map with Some v -> v | None -> initial.(s) in
+    let map = if next=initial.(s) then M.remove s map else M.add s next map in
+    map,plus total (score next - score prev))
+
 let tree_client k =
   let start = blocks k in
   let current = ref start and version = ref 0 in
@@ -284,15 +357,40 @@ let tree_client k =
   | "tree" ->
       let input = cell (Symbol.text "paths") start in
       let rec visit (id,t) = match t with
+        | Scores _ -> assert false
         | Leaf (_,_,a) -> all score a
         | Fork (_,_,a,b) ->
             let l = memo (Symbol.nat (id*2)) visit (id*2,a) in
             plus l (memo (Symbol.nat (id*2+1)) visit (id*2+1,b)) in
       let root = thunk (Symbol.text "sum") (fun () -> visit (1,get input)) () in
       edit (put input),(fun () -> force root)
+  | "deferred" | "indexed" ->
+      (* One command per demand. The returned snapshot is the base of
+         the next command. No graph traversal on the submission path. *)
+      let cmd = cell (Symbol.text "edit") (0,start,[]) in
+      let rec visit (id,t) = match t with
+        | Leaf (_,_,a) -> all score a
+        | Scores (_,_,_,_,v) -> v
+        | Fork (_,_,a,b) ->
+            let l = memo (Symbol.nat (id*2)) visit (id*2,a) in
+            plus l (memo (Symbol.nat (id*2+1)) visit (id*2+1,b)) in
+      let root = thunk (Symbol.text "answer") (fun () ->
+        let epoch,base,changes = get cmd in
+        let next = replace epoch base changes in
+        next,visit (1,next)) () in
+      let submitted = ref false in
+      let submit changes =
+        if !submitted then invalid_arg "demand before the next edit";
+        submitted := true; incr version;
+        put cmd (!version,!current,changes) in
+      let demand () =
+        let next,v = force root in
+        current := next; submitted := false; v in
+      submit,demand
   | "split" ->
       (* Prewire a map per leaf. Descend only changed spines. *)
       let rec build = function
+        | Scores _ -> assert false
         | Leaf (_,_,a) ->
             let v = I.Var.create a in
             I.map (I.Var.watch v) ~f:(all score),
@@ -302,7 +400,7 @@ let tree_client k =
             let send = function
               | Fork (_,_,x,y) ->
                   let changed = function
-                    | Leaf (t,_,_) | Fork (t,_,_,_) -> t= !version in
+                    | Leaf (t,_,_) | Scores (t,_,_,_,_) | Fork (t,_,_,_) -> t= !version in
                   if changed x then left x;
                   if changed y then right y
               | _ -> assert false in
@@ -310,8 +408,167 @@ let tree_client k =
       let root,send = build start in observe (edit send) root
   | _ -> invalid_arg client
 
+(* A wire edit contains only changed (site, predecessor) pairs. Discard
+   slot identity and unchanged neighbors before handing it to the client. *)
+let wires =
+  if slices || client="sites" || client="pages" || client="maximum" then (
+    let pending = Hashtbl.create 256 in
+    Array.map (fun change ->
+      let writes = ref [] in
+      update (fun i j ->
+        let old = match Hashtbl.find_opt pending i with
+          | Some p -> p | None -> if i mod 4=0 then -1 else i-1 in
+        if old<>j then (Hashtbl.replace pending i j; writes:=(i,j):: !writes)) change;
+      !writes) edits)
+  else [||]
+
+(* An unopened input page contains whole initial records. Its immutable
+   fold is valid until a link is written in that page. Both endpoints
+   of every new link are opened, so there can be no outgoing dependency
+   from a cold reader to a live site. Pages never close on undo. *)
+type part = Cold of int * int * int | Live of int * int
+type view = Static of int | Dynamic of int | Pair of view * view
+type region =
+  | Range of int * int array array * part list
+  | Branch of int * index * index
+and index = region * view
+let rec read_view join = function
+  | Static x -> x
+  | Dynamic id -> force (thunk_at (Symbol.nat (2*n+id)))
+  | Pair (l,r) -> let left = read_view join l in join left (read_view join r)
+
+let initial_prefix_sum ids =
+  let prefix = ref 0 and total = ref 0 in
+  for j=0 to Array.length ids-1 do
+    prefix := !prefix + weights.(ids.(j));
+    total := !total + !prefix
+  done;
+  !total
+
+let site_tree k page join =
+  let pred i = cell_at (Symbol.nat (i+1)) in
+  let name i = Symbol.nat (n+1+i) in
+  let site i = force (thunk_at (name i)) in
+  let eval i =
+    let j = get (pred i) in
+    weights.(i) + (if j<0 then 0 else site j) in
+  let open_record writes a =
+    links (fun i j -> if not (Stdlib.List.mem_assoc i writes) then put (pred i) j; ignore (thunk (name i) eval i)) a in
+  let additive = client<>"maximum" in
+  let cold a l h =
+    let t = ref 0 in
+    if additive then (
+      for x=l to h-1 do
+        t := !t + initial_prefix_sum a.(x)
+      done;
+      t := !t land mask)
+    else for x=l to h-1 do
+      let v = ref 0 and ids = a.(x) in
+      for j=0 to Array.length ids-1 do
+        v := !v + weights.(ids.(j)); t := join !t !v
+      done
+    done;
+    Cold (l,h,!t) in
+  let rec build hi = function
+    | Scores _ -> assert false
+    | Leaf (_,lo,a) ->
+        let group = if slices then cold a lo hi else cold a 0 (Array.length a) in
+        let total = match group with Cold (_,_,v) -> v | _ -> assert false in
+        Range (lo,a,[group]),Static total
+    | Fork (_,cut,l,r) ->
+        let a = build cut l and b = build hi r in
+        Branch (cut,a,b),Static (join (read_view join (snd a)) (read_view join (snd b))) in
+  let live a parts =
+    Stdlib.List.fold_left (fun acc -> function
+      | Cold (_,_,v) -> join acc v
+      | Live (l,h) ->
+          let t = ref acc in
+          for x=l to h-1 do
+            Array.iter (fun i -> t := join !t (site i)) a.(x)
+          done; !t) 0 parts in
+  let rec promote writes depth id ((reg,_) as old) ids =
+    if ids=[] then old else
+    let node f =
+      ignore (thunk (Symbol.nat (2*n+id)) f ()); Dynamic id in
+    match reg with
+    | Branch (cut,l,r) ->
+        let left,right = Stdlib.List.partition (fun i -> i<cut) ids in
+        let a = promote writes (depth+1) (id*2) l left in
+        let b = promote writes (depth+1) (id*2+1) r right in
+        if a==l && b==r then old else
+        let view =
+          if (grouped || client="maximum") && depth mod 4<>3 then Pair (snd a,snd b)
+          else node (fun () ->
+            let x = read_view join (snd a) in join x (read_view join (snd b))) in
+        Branch (cut,a,b),view
+    | Range (lo,a,parts) ->
+        let rec split x = function
+          | [] -> assert false
+          | (Live (_,h) as p)::ps ->
+              if x<h then failwith "duplicate page" else p::split x ps
+          | (Cold (l,h,_) as p)::ps ->
+              if x>=h then p::split x ps else (
+                assert (x>=l);
+                let i = x/page*page in
+                let j = min h (i+page) in
+                for y=i to j-1 do open_record writes a.(y) done;
+                let tail = if j=h then ps else cold a j h::ps in
+                let rest = Live (i,j)::tail in
+                if i=l then rest else cold a l i::rest) in
+        let next = Stdlib.List.fold_left (fun ps i -> split (if slices then i else i-lo) ps) parts ids in
+        Range (lo,a,next),node (fun () -> live a next) in
+  let start = build paths (blocks k) in
+  let cmd = cell (Symbol.text "wires") (0,start,M.empty,[]) in
+  let root = thunk (Symbol.text "total") (fun () ->
+    let _,tree,seen,writes = get cmd in
+    (* Address translation uses original storage positions only. It
+       does not follow either the old or the new logical paths. *)
+    let add (seen,ids) i =
+      if i<0 || M.mem (i/(4*page)) seen then seen,ids
+      else M.add (i/(4*page)) () seen,(i/4)::ids in
+    let seen,ids = Stdlib.List.fold_left (fun acc (i,j) -> add (add acc i) j)
+      (seen,[]) writes in
+    let next = promote writes 0 1 tree ids in
+    Stdlib.List.iter (fun (i,j) -> put (pred i) j) writes;
+    next,seen,read_view join (snd next)) () in
+  let current = ref (start,M.empty) and version = ref 0 and pending = ref false in
+  let send writes =
+    if !pending then invalid_arg "demand before another edit";
+    incr version; pending := true;
+    let t,seen = !current in put cmd (!version,t,seen,writes) in
+  let ask () =
+    let t,seen,v = force root in
+    current := (t,seen); pending := false; v in
+  send,ask
+
+let site_client () =
+  let join = if client="maximum" then max else plus in
+  let send,ask = site_tree (int 8) (if client="pages" then 4 else 1) join in
+  let probe () =
+    (* A single changed guard with untouched descendants across leaves.
+       Neither a list of affected readers nor a path is sent to the root. *)
+    let p = parents () in
+    let rec value i = if i<0 then 0 else weights.(i)+value p.(i) in
+    let test writes =
+      Stdlib.List.iter (fun (i,j) -> p.(i)<-j) writes;
+      send writes;
+      let total = ref 0 in
+      for i=0 to n-1 do total := join !total (value i) done;
+      if ask () <> !total || ask () <> !total then failwith "wire probe" in
+    let a = n-4 and b = n/2/4*4 in
+    test [a,3]; test [b,3]; test [1,-1]; test [1,0];
+    test [a,-1;b,-1]; test [0,a+3]; test [0,-1;a,3]; test [a,-1] in
+  let pos = ref 0 in
+  (fun _ -> send wires.(!pos); incr pos),(fun () ->
+    let v = ask () in
+    if mode="probe" && !pos=steps then probe ();
+    v)
+
 let create () =
-  if client="tree" || client="split" then tree_client (int 8) else
+  if Array.length wires>0 then site_client () else
+  if client="compact" then compact (int 8) else
+  if client="overlay" then overlay () else
+  if client="tree" || client="split" || client="deferred" || client="indexed" then tree_client (int 8) else
   if width=0 then unit_client () else
   if client="fresh" then fresh () else
   let sums = summaries () in
@@ -363,7 +620,10 @@ let () =
         answers.(i) <- v;
         if mode<>"time" then (
           if i=0 then before := counters () else apply slots edits.(i-1);
-          if v<>oracle slots then failwith ("answer mismatch at "^string_of_int i))
+          let expected = if client="maximum" then
+            Array.fold_left (fun t ids -> max t (Array.fold_left (fun a i -> a+weights.(i)) 0 ids)) 0 slots
+            else oracle slots in
+          if v<>expected then failwith ("answer mismatch at "^string_of_int i))
       done;
       if mode="history" then History.to_json (history ())
       else if mode="time" then "["^String.concat "," (Array.to_list (Array.map (Printf.sprintf "%.3f") time))^"]"
