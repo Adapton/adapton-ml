@@ -166,6 +166,12 @@ Symbols hash exactly as Fumola's and adapton-rs's do: SipHash-1-3 with zero keys
 Rust's `DefaultHasher` computes. So the same input gives the same levels, chunks and trees in all three.
 [`src/random.ml`](src/random.ml) makes the same random input.
 
+### Experimental two-output filtering
+
+`Level_tree.split_filter ~space kernel arg tree` walks a chunked input and memoizes one kernel call per leaf. The kernel returns two arrays in input order and can omit elements from both. Each output contracts gaps with only one surviving child. Reuse the same space for edits to one pass and choose distinct spaces for independent passes. The traversal still visits the input tree even when every kernel result is cached.
+
+[Report 021](https://adapton.github.io/adapton-reports/021/#pivot-stream) motivates this operation for QuickHull. Run `dune test test/split` to check order, empty sides, omission, edits and restoration. Count visits separately from kernel executions.
+
 ## Projected gets and forces
 
 A program often reads a cell or forces a thunk only to take one part of what it holds: `E[get c]`, where `E` is a field
