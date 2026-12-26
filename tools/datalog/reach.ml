@@ -42,7 +42,7 @@ let edits =
     | "swap" | "switch" -> Select (i mod 2=0)
     | _ -> invalid_arg workload)
 
-type table = Chunk of bytes | Join of table * table
+type table = Chunk of string | Join of table * table
 type answer = One of int * table | Two of int * table * table
 let visits = ref 0 and joins = ref 0 and rows = ref 0
 let tabulate lo hi omit =
@@ -54,7 +54,7 @@ let tabulate lo hi omit =
         else yes left.(i) || (i<>omit && yes right.(i))) then
       Bytes.set a (i-lo) '1'
   done;
-  Chunk a
+  Chunk (Bytes.unsafe_to_string a)
 let join x y = if count then incr joins; Join (x,y)
 let order flip x y = if flip then Two (1,y,x) else Two (0,x,y)
 let editor flag omit = function Select v -> flag:=v | Fact (_,v) -> omit:=v
@@ -143,8 +143,8 @@ let verify flip omit answer =
   for g=0 to 3*groups-1 do if 64*g<>omit then visit (64*g) done;
   let rec compare_at i = function
     | Chunk b ->
-      for j=0 to Bytes.length b-1 do assert (Bytes.get b j=Bytes.get seen (i+j)) done;
-      i+Bytes.length b
+      for j=0 to String.length b-1 do assert (String.get b j=Bytes.get seen (i+j)) done;
+      i+String.length b
     | Join (x,y) -> compare_at (compare_at i x) y in
   let goal p = function
     | Join (x,s) -> assert (compare_at (p*n) x=(p+1)*n); assert (compare_at (2*n) s=3*n); s
@@ -166,7 +166,7 @@ let counters () =
     I.State.num_nodes_recomputed t; I.State.num_nodes_became_necessary t;
     I.State.num_nodes_became_unnecessary t|]
 let strings a=String.concat "," (Array.to_list (Array.map string_of_int a))
-let () =
+let main () =
   let enabled=ref false in assert (enabled:=true;true);
   if not !enabled then failwith "assertions required";
   set_mode (if count then Performance else if mode="history" then History else Timing);
@@ -205,7 +205,7 @@ let () =
         | Fact(i,v) -> mix (mix h i) v) h edits in
       if mode="history" then (
         let log=history () in
-        publish (Printf.sprintf "[%d,%d,%d]" h (Stdlib.List.length log.events) (Stdlib.List.length log.edges)))
+        publish (History.to_json log))
       else publish (string_of_int h))
     else if count then (
       let blocks,_=chunks () in
@@ -213,3 +213,5 @@ let () =
         (strings (Array.map (fun (l,r)->r-l) blocks)) (Buffer.contents work)))
     else publish ("[" ^ String.concat "," (Array.to_list
       (Array.map (fun x -> Printf.sprintf "%.3f" (x*.1e6)) elapsed)) ^ "]"))
+
+let () = try main () with e -> publish ("ERROR " ^ Printexc.to_string e)

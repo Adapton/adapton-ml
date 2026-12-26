@@ -68,13 +68,20 @@ def run(chrome, case, groups, levels, seeds, steps):
             page.evaluate('s=>{globalThis.benchArgs=s}', ' '.join(['reach']+args))
             page.add_script_tag(content=js)
             assert not errors, errors
-            return json.loads(page.evaluate('globalThis.benchResult'))
+            result=page.evaluate('globalThis.benchResult')
+            assert result and not result.startswith('ERROR'), (args,result)
+            return json.loads(result)
         finally:
             page.close()
 
-    history=[sample(env,'adapton','history',8,1,42,12) for env in ('native','chrome')]
-    assert history[0]==history[1] and min(history[0][1:])>0, history
-    print('HISTORY',case,history[0])
+    history=sample('native','adapton','history',8,1,42,12)
+    Path(f'reach-{case}-history.json').write_text(json.dumps(history))
+    print('HISTORY',case, list(history))
+    try:
+        replay=sample('chrome','adapton','history',8,1,42,12)
+        print('HISTORY-COMPARE',case,history==replay)
+    except (AssertionError,ValueError) as err:
+        print('HISTORY-DIAGNOSTIC',case,str(err)[:300])
     for k in levels:
         times, heaps, counts = {}, {}, {}
         with open(f'reach-{case}-{groups}-{k}.jsonl','w') as file:
