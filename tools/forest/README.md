@@ -123,3 +123,10 @@ and maximum to fresh traversal of the actual predecessor array. The driver
 also compares 32-site Histories and checks every timed workload separately
 against the reverse oracle. The two specialized timing controls, Compact
 and Incremental Patch, still consume whole replacement slots.
+
+The last sites sweep varies how often the builder calculates a symbol
+level. Inline checks every 128th record at K3. K1 checks every 512th
+record at level 1. Both target 1,024 records per leaf. Regular uses a
+fixed width of 1,024 as an ungraded control. Inspect the sizes rows for
+each client, since the actual number and distribution of leaves differ.
+The sweep keeps fresh scan, copied Sites and JSI Patch for comparison.

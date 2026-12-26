@@ -76,7 +76,7 @@ def run(chrome,n):
     sites = len(sys.argv)>3 and sys.argv[3]=='sites'
     if sites:
         assert pattern=='root'
-        methods=['scan','sites','views','inline','compact','patch']
+        methods=['scan','sites','inline','k1','regular','patch']
     dual='direct' if unit else 'dual'
     seeds = [17,42,73]
 
@@ -112,7 +112,7 @@ def run(chrome,n):
     history_errors=[]
     if sites:
         k=3
-        for m in ['sites','views','inline','maximum']:
+        for m in ['sites','inline','k1','regular','maximum']:
             for env in ['native','chrome']:
                 sample(env,m,'probe',n,0,17,8)
             h=sample('native',m,'history',32,0,17,8)
@@ -149,8 +149,8 @@ def run(chrome,n):
                         if tree and m not in ('scan','patch','overlay','named'):
                             assert sum(lens)==n//4
                             record('sizes',seed,m,env,lens)
-                            if seed==17 and m in ('tree','compact') and env=='native':
-                                print('BLOCKS',n,k,len(lens),min(lens),median(lens),max(lens))
+                            if seed==17 and m in ('tree','compact','sites','inline','k1','regular') and env=='native':
+                                print('BLOCKS',n,m,len(lens),min(lens),median(lens),max(lens))
                         if answers is None:
                             answers=a
                         assert len(a)==121 and a==answers and a==a[::-1],(m,seed,env)
@@ -180,7 +180,7 @@ def run(chrome,n):
                 mem=[median(col) for col in zip(*(heaps[env,m,s] for s in seeds))]
                 cross=[lead(curve(m,[s]),curve(methods[0],[s])) for s in seeds]
                 counts=[median(col) for col in zip(*(work[env,m,s] for s in seeds))]
-                print('TREE' if tree else 'FOREST',json.dumps([env,n,level,m,[c[i] for i in (0,1,4,12,48,120)],repairs,mem,
+                print('TREE' if tree else 'FOREST',json.dumps([env,n,dict(k1=1,regular=0).get(m,level),m,[c[i] for i in (0,1,4,12,48,120)],repairs,mem,
                       lead(c,fresh),cross,counts]))
 
 

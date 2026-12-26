@@ -250,11 +250,18 @@ type forest =
   | Fork of int * int * forest * forest
   | Scores of int * int * int array array * int array M.t * int
 
-let slices = client="views" || client="inline"
+let grouped = client="inline" || client="k1" || client="regular"
+let slices = client="views" || grouped
 let blocks k =
   let starts = ref [paths] in
-  for i=(paths-1)/128 downto 1 do
-    if Symbol.whole_level (Symbol.nat i)>=k then starts := i*128 :: !starts
+  (* Same expected width, different numbers of boundary probes. *)
+  let stride,level = match client with
+    | "k1" -> 512,1
+    | "regular" -> 1024,0
+    | _ -> 128,k in
+  for i=(paths-1)/stride downto 1 do
+    if level=0 || Symbol.whole_level (Symbol.nat i)>=level then
+      starts := i*stride :: !starts
   done;
   let cuts = Array.of_list (0 :: !starts) in
   let count = Array.length cuts - 1 in
@@ -430,6 +437,14 @@ let rec read_view join = function
   | Dynamic id -> force (thunk_at (Symbol.nat (2*n+id)))
   | Pair (l,r) -> let left = read_view join l in join left (read_view join r)
 
+let initial_prefix_sum ids =
+  let prefix = ref 0 and total = ref 0 in
+  for j=0 to Array.length ids-1 do
+    prefix := !prefix + weights.(ids.(j));
+    total := !total + !prefix
+  done;
+  !total
+
 let site_tree k page join =
   let pred i = cell_at (Symbol.nat (i+1)) in
   let name i = Symbol.nat (n+1+i) in
@@ -444,10 +459,7 @@ let site_tree k page join =
     let t = ref 0 in
     if additive then (
       for x=l to h-1 do
-        let v = ref 0 and ids = a.(x) in
-        for j=0 to Array.length ids-1 do
-          v := !v + weights.(ids.(j)); t := !t + !v
-        done
+        t := !t + initial_prefix_sum a.(x)
       done;
       t := !t land mask)
     else for x=l to h-1 do
@@ -485,7 +497,7 @@ let site_tree k page join =
         let b = promote writes (depth+1) (id*2+1) r right in
         if a==l && b==r then old else
         let view =
-          if (client="inline" || client="maximum") && depth mod 4<>3 then Pair (snd a,snd b)
+          if (grouped || client="maximum") && depth mod 4<>3 then Pair (snd a,snd b)
           else node (fun () ->
             let x = read_view join (snd a) in join x (read_view join (snd b))) in
         Branch (cut,a,b),view
