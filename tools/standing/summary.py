@@ -21,7 +21,7 @@ for phase, metric in [('Session', lambda x:x[-1]), ('Opening', lambda x:x[0]),
     for (case, n, env), clients in rows.items():
         def measure(client):
             runs = clients[client]
-            assert len(runs)==3 and all(len(a)==len(clients) for a in runs.values())
+            assert len(runs)>=3 and all(len(a)==len(clients) for a in runs.values())
             return median(median(metric(x) for x in a) for a in runs.values()) / 1000
         ref = {'first':'structural', 'sort':'incremental'}.get(case,'peer')
         ordinary = ['general','bespoke'] if case in ('scope','single','scope100','reach') else ['adapton']
