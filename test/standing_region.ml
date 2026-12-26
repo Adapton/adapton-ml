@@ -289,3 +289,88 @@ let () =
     S.set y (i+1);
     assert (S.value o=96*i+2256+i+1 && S.evaluations r=base+101)
   done
+
+(* Candidate portable observer contract. Compare with a hand-written demand
+   script, independent of group bookkeeping, at every operation boundary. *)
+let replay_groups ~automatic ~reverse =
+  set_mode History;
+  let flag = cell (n "branch") true in
+  let x = cell (n "left-input") 2 in
+  let y = cell (n "right-input") 2 in
+  let pick = thunk (n "pick-input") (fun () -> get (if get flag then x else y)) () in
+  let left = thunk (n "left-root") (fun () -> force pick + 1) () in
+  let right = thunk (n "right-root") (fun () -> force pick * 2) () in
+  let a,b = if reverse then right,left else left,right in
+  let expect v = if reverse then 2*v,v+1 else v+1,2*v in
+  let trace = ref [] in
+  let mark () = trace := History.to_json (history ()) :: !trace in
+  let g = S.group () and h = S.group () in
+  let register group root =
+    let o = if automatic then Some (S.observe group root)
+      else (ignore (force root); None) in
+    mark (); o in
+  let read o root expected =
+    let actual = match o with Some obs -> S.value obs | None -> force root in
+    assert (actual=expected); mark () in
+  let drop o = Option.iter S.release o; mark () in
+  let batch group roots =
+    if automatic then S.stabilize group
+    else Stdlib.List.iter (fun t -> ignore (force t)) roots;
+    mark () in
+  batch g [];
+  let first = register g a in
+  let second = register g b in
+  let duplicate = register g a in
+  let other = register h b in
+  batch g [a;b;a];
+  put x 4; put x 2; put flag false;
+  batch g [a;b;a];
+  let u,v = expect 2 in
+  read first a u; read second b v;
+  put x 9; batch h [b];
+  put y 5;
+  let u,v = expect 5 in
+  read duplicate a u;
+  assert (force b=v); mark ();
+  batch g [a;b;a];
+  drop first; drop first;
+  Option.iter (fun o -> rejects (fun () -> S.value o)) first;
+  mark ();
+  put y 7;
+  batch g [b;a];
+  drop second; drop duplicate;
+  put y 8;
+  batch g [];
+  batch h [b];
+  let _,v = expect 8 in
+  read other b v;
+  drop other;
+  put y 10; batch h [];
+  let u10,_ = expect 10 in
+  assert (force a=u10); mark ();
+  let again = register g a in
+  read again a u10;
+  drop again;
+  Stdlib.List.rev !trace
+
+let () =
+  Stdlib.List.iter (fun reverse ->
+    let manual = replay_groups ~automatic:false ~reverse in
+    let observed = replay_groups ~automatic:true ~reverse in
+    Stdlib.List.iteri (fun i (a,b) ->
+      if a<>b then failwith (Printf.sprintf "Standing history differs at step %d" i))
+      (Stdlib.List.combine manual observed))
+    [false;true];
+  reset ();
+  let g = S.group () in
+  let t = thunk (n "session-root") Fun.id 3 in
+  let o = S.observe g t in
+  scratch (fun () ->
+    rejects (fun () -> S.stabilize g);
+    rejects (fun () -> S.release o);
+    rejects (fun () -> S.value o));
+  assert (S.value o=3);
+  reset ();
+  rejects (fun () -> S.stabilize g);
+  rejects (fun () -> S.release o);
+  rejects (fun () -> S.value o)
