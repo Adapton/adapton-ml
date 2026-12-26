@@ -52,7 +52,7 @@ let start_counts=ref []
     for old,count,mod,local,panel in [(True,False,'Prior','prior','priorpanel'),
                                       (True,True,'OldCount','oldcount','oldpanel'),
                                       (False,True,'NewCount','newcount','newpanel')]:
-        impl=source(old).split('module Pending')[0]
+        impl=source(old).split('module Pending')[0].split('let loop group')[0]
         if count:
             impl=instrument(impl)
         extra+='module '+mod+' = struct\nmodule Engine = Adapton\n'+impl+'\nend\n'
