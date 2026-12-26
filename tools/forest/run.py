@@ -52,6 +52,10 @@ def run(chrome,n):
     exe, path = build()
     js = path.read_text()
     methods = ['fresh','cached','adapton','global','partition','delta','layers','staged']
+    unit = len(sys.argv)>2 and sys.argv[2]=='sites'
+    if unit:
+        methods=['scan','plain','named','whole','local','patch','unroll','cut']
+    dual='direct' if unit else 'dual'
     seeds = [17,42,73]
 
     def sample(env,m,mode,size,width,seed,steps=120):
@@ -72,27 +76,27 @@ def run(chrome,n):
             finally:
                 page.close()
         if raw.startswith('ERROR'):
-            if m=='dual' and 'cyclic' in raw:
+            if m==dual and 'cyclic' in raw:
                 return raw.split()[1]
             raise RuntimeError((args,raw))
         return json.loads(raw)
 
     if n==10000:
-        h=sample('native','adapton','history',32,1,17,8)
-        assert h==sample('chrome','adapton','history',32,1,17,8)
+        h=sample('native','named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
+        assert h==sample('chrome','named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
         Path('reach-history.json').write_text(json.dumps(h))
         print('HISTORY matched')
-    for width in ([1,256] if n==10000 else [256,4096]):
+    for width in ([0] if unit else [1,256] if n==10000 else [256,4096]):
         times,heaps,work={},{},{}
         with open(f'reach-{n}-{width}.jsonl','w') as f:
             def record(*row):
                 print(json.dumps(row),file=f,flush=True)
             for seed in seeds:
                 answers=None
-                for m in ['dual']+methods:
+                for m in [dual]+methods:
                     for env in ['native','chrome']:
                         result=sample(env,m,'check',n,width,seed)
-                        if m=='dual':
+                        if m==dual:
                             print('DUAL',env,n,width,seed,result if isinstance(result,str) else 'ok')
                             continue
                         a,w=result
@@ -118,12 +122,12 @@ def run(chrome,n):
             def lead(a,b):
                 last=max((i for i,(x,y) in enumerate(zip(a,b)) if x>=y),default=-1)
                 return last+1 if last<120 else None
-            fresh=curve('fresh',seeds)
+            fresh=curve(methods[0],seeds)
             for m in methods:
                 c=curve(m,seeds)
                 repairs=median(median(t[-1]-t[0] for t in times[env,m,s]) for s in seeds)
                 mem=[median(col) for col in zip(*(heaps[env,m,s] for s in seeds))]
-                cross=[lead(curve(m,[s]),curve('fresh',[s])) for s in seeds]
+                cross=[lead(curve(m,[s]),curve(methods[0],[s])) for s in seeds]
                 counts=[median(col) for col in zip(*(work[env,m,s] for s in seeds))]
                 print('FOREST',json.dumps([env,n,width,m,[c[i] for i in (0,1,4,12,48,120)],repairs,mem,
                       lead(c,fresh),cross,counts]))

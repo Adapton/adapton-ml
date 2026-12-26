@@ -5,7 +5,7 @@ module I = Incremental.Make ()
 module M = Stdlib.Map.Make(Int)
 let int i = int_of_string args.(i)
 let mode,client,n,width,seed,steps = args.(1),args.(2),int 3,int 4,int 5,int 6
-let paths = max 2 (n / (4*width))
+let paths = max 2 (n / (4*max 1 width))
 let segments = 4*paths
 let lo i = i*(n/segments) + min i (n mod segments)
 let rng = ref seed
@@ -125,7 +125,109 @@ let independent sums =
     update set changes in
   observe edit (reduce (Array.map (fun v -> I.map v ~f:snd) nodes)
     (fun a b -> I.map2 a b ~f:plus))
+(* Unit-width experiment. Each of the n sites can acquire a new predecessor.
+   Keep only touched paths in the driver. Their slot scores replace the
+   opening contribution to the aggregate. *)
+let score a =
+  let x = ref 0 and t = ref 0 in
+  for j=0 to 3 do
+    x := !x + weights.(a.(j)); t := !t + !x
+  done; !t
+
+let sparse_delta use_jsi =
+  let table = ref M.empty and total = ref (all score initial) in
+  let step changes =
+    Stdlib.List.iter (fun (s,a) ->
+      let old = match M.find_opt s !table with
+        | Some v -> v | None -> score initial.(s) in
+      let v = score a in
+      total := plus !total (v-old);
+      table := M.add s v !table) changes;
+    !total in
+  if use_jsi then (
+    let v = I.Var.create [] in
+    observe (I.Var.set v) (I.map (I.Var.watch v) ~f:step))
+  else (fun e -> ignore (step e)),(fun () -> !total)
+
+let sparse_graph () =
+  let total = ref (all score initial) in
+  let old = Hashtbl.create 32 in
+  let activate,settle,change,value =
+    if client="named" then (
+      let cells = Hashtbl.create 128 in
+      let name i = Symbol.nat (n+i+1) in
+      let alloc _ a =
+        links (fun i j ->
+          let p = cell (Symbol.nat (i+1)) j in
+          Hashtbl.add cells i p;
+          ignore (thunk (name i) (fun () ->
+            let k = get p in
+            weights.(i) + (if k<0 then 0 else force (thunk_at (name k)))) ())) a in
+      let read _ a = Array.fold_left (fun t i -> t+force (thunk_at (name i))) 0 a in
+      alloc,(fun () -> ()),update (fun i j -> put (Hashtbl.find cells i) j),read)
+    else if client="local" then (
+      let vars = Hashtbl.create 32 in
+      let alloc s a =
+        let v = I.Var.create a in
+        Hashtbl.add vars s (v,I.observe (I.map (I.Var.watch v) ~f:score)) in
+      let change = Stdlib.List.iter (fun (s,a) -> I.Var.set (fst (Hashtbl.find vars s)) a) in
+      alloc,I.stabilize,change,(fun s _ -> I.Observer.value_exn (snd (Hashtbl.find vars s))))
+    else (
+      let vars = Hashtbl.create 128 and nodes = Hashtbl.create 128 in
+      let obs = Hashtbl.create 128 in
+      let alloc _ a =
+        links (fun i j ->
+          let v = I.Var.create j in
+          Hashtbl.add vars i v;
+          let layer d = I.bind (I.Var.watch v) ~f:(fun k ->
+            if k<0 then I.const weights.(i)
+            else I.map (Hashtbl.find nodes (k,d)) ~f:((+) weights.(i))) in
+          if client="unroll" then (
+            Hashtbl.add nodes (i,0) (I.const weights.(i));
+            for d=1 to 3 do Hashtbl.add nodes (i,d) (layer (d-1)) done)
+          else Hashtbl.add nodes (i,3) (layer 3);
+          Hashtbl.add obs i (I.observe (Hashtbl.find nodes (i,3)))) a in
+      let change e =
+        let set i j = I.Var.set (Hashtbl.find vars i) j in
+        if client="cut" then (update (fun i _ -> set i (-1)) e; I.stabilize ());
+        update set e in
+      let read _ a =
+        Array.fold_left (fun t i -> t+I.Observer.value_exn (Hashtbl.find obs i)) 0 a in
+      alloc,I.stabilize,change,read) in
+  let pending = ref [] in
+  let edit e =
+    let cold = Stdlib.List.filter (fun (s,_) -> not (Hashtbl.mem old s)) e in
+    if cold<>[] then (
+      Stdlib.List.iter (fun (s,_) -> activate s initial.(s)) cold;
+      settle ();
+      Stdlib.List.iter (fun (s,_) ->
+        let v = value s initial.(s) in
+        if v<>score initial.(s) then failwith "activation";
+        Hashtbl.add old s v) cold);
+    change e; pending := e in
+  let ask () =
+    settle ();
+    Stdlib.List.iter (fun (s,a) ->
+      let v = value s a in
+      if mode="check" && v<>score a then failwith "local score";
+      total := plus !total (v-Hashtbl.find old s);
+      Hashtbl.replace old s v) !pending;
+    pending := []; !total in
+  edit,ask
+
+let unit_client () = match client with
+  | "scan" ->
+    let slots = Array.copy initial in apply slots,(fun () -> all score slots)
+  | "whole" ->
+    let v = I.Var.create initial and slots = ref initial in
+    observe (fun changes ->
+      slots := Array.copy !slots; apply !slots changes; I.Var.set v !slots)
+      (I.map (I.Var.watch v) ~f:(all score))
+  | "patch" | "plain" -> sparse_delta (client="patch")
+  | _ -> sparse_graph ()
+
 let create () =
+  if width=0 then unit_client () else
   if client="fresh" then fresh () else
   let sums = summaries () in
   match client with
@@ -152,7 +254,7 @@ let oracle slots =
 let () =
   set_mode (if mode="check" then Performance else if mode="history" then History else Timing);
   reset_stats ();
-  if client="staged" || client="dual" then I.State.set_max_height_allowed I.State.t 2048;
+  if client="staged" || client="dual" || client="cut" || client="direct" then I.State.set_max_height_allowed I.State.t 2048;
   if mode="heap" then heap_session (weights,initial,edits) (fun () ->
     let edit,ask = create () in ignore (ask ());
     fun () -> Array.iter (fun e -> edit e; ignore (Sys.opaque_identity (ask ()))) edits)
