@@ -75,8 +75,9 @@ compare those two to isolate the implementation of a fixed graph.
 The treatment includes input representation, wiring, equality and
 scheduling. It does not isolate a priority queue alone.
 
-* Scope at 50k uses one and eight spellings. The 100k eight-spelling
-  stress case removes binders with the most uses in later chunks.
+* Scope at 50k uses one and eight spellings. At 100k with eight spellings,
+  run both ordinary edits and edits removing the binders with the most
+  uses in later chunks. Reconstruct this ranking from each check output.
   The primary Standing rows use the original checker and its publications.
   The peer-shaped control stays in the raw log as `standing`.
 * Reversal at 50k keeps the K10 omission and restoration schedule.

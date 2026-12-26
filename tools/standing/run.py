@@ -49,7 +49,7 @@ let incremental init f=""")
     code = code.replace('let step read publish', 'let visited = ref []\nlet step read publish')
     code = code.replace('let env=get before in','if mode="check" then visited:=a:: !visited;\n let env=get before in')
     code = code.replace('  ask();times.', '  ask();if mode="check" then (calls:=(-1):: !visited @ !calls; visited:=[]);times.')
-    code = code.replace('Sys.getenv_opt "SCOPE_EDITS" = Some "reach"', 'args.(6)="reach"')
+    code = code.replace('Sys.getenv_opt "SCOPE_EDITS" = Some "reach"', 'args.(7)="reach"')
     code = code.replace('match client with', 'match ordinary with')
     code = code.replace('seed,client,width=', 'seed,_client,width=')
     code = code.replace('Stdlib.List.mem args.(5)', 'Stdlib.List.mem ordinary')
@@ -126,10 +126,10 @@ def build(scopes_only=False):
 def run(chrome, folder, case):
     sort = case in ('sort','first')
     exe = 'sort' if sort else case
-    scope = case in ('scope','single','reach')
-    if case=='reach':
+    scope = case in ('scope','single','scope100','reach')
+    if case in ('scope100','reach'):
         exe='scope'
-    n = 100000 if sort or case=='reach' else 50000
+    n = 100000 if sort or case in ('scope100','reach') else 50000
     clients = ['fresh','fixed','standing'] + (['general','bespoke'] if scope else ['adapton']) + (['incremental','structural'] if sort else ['peer'])
     if scope:
         clients=['general','sd-general','bespoke','sd-bespoke','peer','standing','fresh']
@@ -162,6 +162,24 @@ def run(chrome, folder, case):
             if scope:
                 schedule, calls = zip(*(v.split('#') for v in checks))
                 assert len(set(schedule))==1 and reference.setdefault(seed,schedule[0])==schedule[0]
+                if case=='reach':
+                    # Reconstruct cross-chunk fanout independently from the
+                    # emitted program and cuts, including the tie rule.
+                    program, starts, edits = [list(map(int, seq.split(','))) for seq in schedule[0].split(';')]
+                    last = [None]*8
+                    counts = {}
+                    start_set = set(starts)
+                    for j, code in enumerate(program):
+                        if j in start_set:
+                            begin = j
+                        key, op = divmod(code, 3)
+                        if op:
+                            last[key] = j
+                            if j>=8:
+                                counts[j] = 0
+                        elif 8<=last[key]<begin:
+                            counts[last[key]] += 1
+                    assert edits == sorted(counts, key=lambda j:(-counts[j],j))[:64]
                 traces=dict(zip(clients,calls))
                 for algo in ('general','bespoke'):
                     trace=traces[algo]
@@ -182,6 +200,6 @@ if __name__=='__main__':
     folder=build(scopes_only)
     with sync_playwright() as pw:
         chrome=pw.chromium.launch(executable_path=shutil.which('google-chrome'))
-        for case in ['single','scope','reach'] + ([] if scopes_only else ['reversal','first','sort']):
+        for case in ['single','scope','scope100','reach'] + ([] if scopes_only else ['reversal','first','sort']):
             run(chrome,folder,case)
         chrome.close()
