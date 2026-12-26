@@ -196,6 +196,12 @@ implementation and in the standard. It is a path of steps applied left to right:
 In history mode, a projected edge's JSON carries `"projection": ".0"`. An edge without a projection writes nothing new,
 so every history that uses no projection is as it was. The standard's `typecheck` experiment uses projected gets.
 
+### Experimental integer predicates
+
+Use `get_lt weight 5` inside a thunk when it only needs to know whether an integer is below five. Changing the weight from 2 to 4 leaves this observation true. A change to 5 signals the reader. If the weight returns to 4 before demand, repair can validate the read without running the body again. Use `get_gt` or `get_eq` for the other predicates. When the bound is itself a cell, read it inside the same thunk so changes to either input are tracked.
+
+[Report 020](https://adapton.github.io/adapton-reports/020/#comparisons) motivates these reads. They use ordinary projected Get edges. The integer predicate step is experimental in OCaml. Passing the v8 fixtures does not establish portable predicate support. Before adoption, compare results, signals, repairs and histories across OCaml, Rust and Lean for stable outcomes, crossings, undo before demand and changed bounds. Check the actual predicate and bound separately because the history checker ignores printed projection labels.
+
 ## Hash tries
 
 [`src/hash_trie.ml`](src/hash_trie.ml) gives finite maps from symbols as Adapton structures whose lookups are
@@ -306,6 +312,7 @@ It prints timings beside the counts, for interest only. For measurements of this
 `dune test` runs:
 
 - adapton-rs's engine tests, ported;
+- comparison reads across edits, undone edits and bound changes, including v8 checkpoint values and direct counts;
 - the symbol hashes against Rust's;
 - the random input against Fumola's;
 - the merge sort, with every repair checked against a sort from scratch after removals kept one after another;
