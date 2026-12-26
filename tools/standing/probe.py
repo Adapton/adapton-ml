@@ -16,11 +16,11 @@ seeds = [17,42,73]
 
 def generate(case):
     code = run.driver(case)
-    impl = (run.root/'src/standing.ml').read_text().split('module Pending')[0]
+    impl = (run.root/'src/standing.ml').read_text().split('module Pending')[0].split('let loop group')[0]
     reusable = impl
     def pinned(sha):
         return sp.check_output(['git','show',sha+':src/standing.ml'],
-                               cwd=run.root,text=True).split('module Pending')[0]
+                               cwd=run.root,text=True).split('module Pending')[0].split('let loop group')[0]
     baseline = pinned('bcc60c1729aa08e4e3ea1860c71d6dba05af018e')
     impl = pinned('1ba40d65c743c3e0a6263c025bfd73a9009a34c0')
     if sizes:

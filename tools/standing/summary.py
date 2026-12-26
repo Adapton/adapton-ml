@@ -30,7 +30,7 @@ for phase, metric in [('Session', lambda x:x[-1]), ('Opening', lambda x:x[0]),
             label = labels[case]+(' '+base.title() if len(ordinary)>1 else '')
             print(f'| {label} | {n:,} | {env} | {measure(base):.3f} | '
                   f'{measure(sd):.3f} | {measure(ref):.3f} |')
-print('\nThree seeds, rotating all clients per seed. Charge 128 edits. '
+print('\nAll clients rotate through every starting position for each seed. Charge 128 edits. '
       'General and Bespoke use different Standing loops and share one JSI reference per workload. '
       'JSI uses structural cutoffs for the first chunk and physical equality elsewhere. '
       'The raw log keeps Fresh and the original JSI-shaped Standing control.')

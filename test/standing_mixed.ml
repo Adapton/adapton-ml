@@ -14,7 +14,7 @@ let edits = 300
 
 let scenario ~standing =
   reset ();
-  Random.init 2026;
+  let rng = Stdlib.Random.State.make [|2026|] in
   let cells = Array.init size (fun i -> cell (Symbol.nat (1000 + i)) (i mod 7)) in
   let bias = cell (Symbol.text "bias") 1 in
   let helpers = Array.init (size / 8) (fun g ->
@@ -64,8 +64,8 @@ let scenario ~standing =
     calls := [] in
   record ();
   for edit = 1 to edits do
-    (if edit mod 17 = 0 then (let v = Random.int 5 in mbias := v; put bias v)
-     else (let i = Random.int size and v = Random.int 9 in mirror.(i) <- v; put cells.(i) v));
+    (if edit mod 17 = 0 then (let v = Stdlib.Random.State.int rng 5 in mbias := v; put bias v)
+     else (let i = Stdlib.Random.State.int rng size and v = Stdlib.Random.State.int rng 9 in mirror.(i) <- v; put cells.(i) v));
     (* Sometimes the ordinary root demands first, so the two kinds of
        demand interleave in one graph. *)
     if edit mod 3 = 1 then ignore (force ordinary);

@@ -31,7 +31,7 @@ and job = {
   mutable run : unit -> bool;
 }
 
-type 'a t = { job : job; mutable cached : 'a option; mutable equal : 'a -> 'a -> bool }
+type 'a t = { job : job; mutable cached : 'a option; mutable equal : ('a -> 'a -> bool) option }
 type 'a input = { src : 'a t; pending : 'a ref }
 type group = { state : Engine.engine; mutable roots : (unit -> unit) list }
 type 'a observer = {
@@ -107,13 +107,13 @@ let make region children compute =
   let rank = Stdlib.List.fold_left (fun h j -> max h (j.rank+1)) 0 children in
   let job = {region; rank; children; parents=[]; active=false; selected=true; dirty=true; queued=false;
              run=(fun () -> false)} in
-  let t = {job; cached=None; equal=(==)} in
+  let t = {job; cached=None; equal=None} in
   job.run <- (fun () ->
     job.dirty <- false;
     region.count <- region.count+1;
     let v = compute () in
     match t.cached with
-    | Some old when t.equal old v -> false
+    | Some old when (match t.equal with None -> old == v | Some eq -> eq old v) -> false
     | _ -> t.cached <- Some v; true);
   t
 
@@ -121,7 +121,7 @@ let set_equal x equal =
   let r = x.job.region in
   editor r;
   if r.sealed then invalid_arg "Standing.set_equal: sealed region";
-  x.equal <- equal
+  x.equal <- Some equal
 
 let input r v =
   let pending = ref v in
@@ -235,8 +235,7 @@ let drain r =
     drain_buckets r;
     r.dense <- false)
 
-let settle r result =
-  check r;
+let settle_checked r result =
   r.running <- true;
   try
     if r.boundary <> Local then ignore (Engine.get r.clock);
@@ -248,6 +247,10 @@ let settle r result =
     cached result
   with exn ->
     r.running <- false; r.broken <- true; raise exn
+
+let settle r result =
+  check r;
+  settle_checked r result
 
 (* Register each parent once, even when map2 or all repeats a child.
    Finish recursion before linking so any earlier link for this parent
@@ -339,8 +342,23 @@ let observe_local group result =
   r.boundary <- Local;
   let read () =
     check r;
-    if r.high < 0 && r.used = 0 then cached result else settle r result in
+    if r.high < 0 && r.used = 0 then cached result else settle_checked r result in
   register group read ignore
+
+(* Fuse the export into each ordinary reader. Each gets its own clock
+   edge. A single put signals all readers, including those that wait
+   across several intervening stabilizations. *)
+let observe_reader group result =
+  let observer = observe_local group result in
+  let r = result.job.region in
+  let read () =
+    check r;
+    r.boundary <- Listening;
+    if r.high < 0 && r.used = 0 then (
+      ignore (Engine.get r.clock);
+      cached result)
+    else settle_checked r result in
+  read, observer
 
 (* The named export is a second demand path. Its ordinary clock read
    arms one notification. Once signaled it cannot need another until
@@ -364,7 +382,10 @@ let release obs =
 
 let stabilize group =
   outside group;
-  Stdlib.List.iter (fun demand -> demand ()) (Stdlib.List.rev group.roots)
+  match group.roots with
+  | [] -> ()
+  | [demand] -> demand ()
+  | roots -> Stdlib.List.iter (fun demand -> demand ()) (Stdlib.List.rev roots)
 
 let value obs =
   if not obs.live then invalid_arg "Standing: released observer";

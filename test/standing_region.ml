@@ -374,3 +374,23 @@ let () =
   rejects (fun () -> S.stabilize g);
   rejects (fun () -> S.release o);
   rejects (fun () -> S.value o)
+
+let () =
+  reset ();
+  let r = S.create ~clock:(n "direct-clock") and g = S.group () in
+  let x = S.input r 1 in
+  let read,o = S.observe_reader g (S.map (S.watch x) ~f:(fun v -> 2*v)) in
+  let a = thunk (n "direct-a") (fun () -> read () + 1) () in
+  let b = thunk (n "direct-b") (fun () -> read () + 2) () in
+  assert (force a=3 && force b=4);
+  S.set x 2;
+  assert (force a=5 && S.value o=4 && S.evaluations r=4);
+  S.set x 3; S.stabilize g;
+  S.set x 4; S.stabilize g;
+  assert (force b=10 && force a=9 && S.evaluations r=8);
+  S.set x 5; S.set x 4; S.stabilize g;
+  assert (force a=9 && force b=10);
+  S.release o; S.set x 6;
+  assert (force b=14 && force a=13);
+  reset ();
+  rejects (fun () -> ignore (read ()))
