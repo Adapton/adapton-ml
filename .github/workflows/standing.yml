@@ -2,7 +2,7 @@ name: Standing demand comparison
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['src/standing.*', 'tools/standing/**', '.github/workflows/standing.yml']
+    paths: ['src/loop.ml', 'src/engine.ml', 'src/standing.*', 'tools/standing/**', '.github/workflows/standing.yml']
 permissions:
   contents: read
 jobs:
@@ -21,8 +21,8 @@ jobs:
           python3 -m venv /tmp/standing
           /tmp/standing/bin/pip install playwright==1.55.0
           google-chrome --version
-          opam exec -- /tmp/standing/bin/python -u tools/standing/run.py | tee standing.log
-          python3 tools/standing/summary.py < standing.log | tee -a "$GITHUB_STEP_SUMMARY"
+          opam exec -- /tmp/standing/bin/python -u tools/standing/run.py --scope | tee standing.log
+          python3 tools/standing/summary.py --scope < standing.log | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

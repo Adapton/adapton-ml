@@ -1,6 +1,6 @@
 # Adapton Standing Demand
 
-This comparison reports ordinary Adapton, Adapton Standing Demand and Jane Street Incremental (JSI). Fresh and the ordinary fixed graph are diagnostic controls. The workflow posts session, opening and repair tables. Rebuild them with `python3 tools/standing/summary.py < standing.log`.
+This comparison reports ordinary Adapton, Adapton Standing Demand and Jane Street Incremental (JSI). Fresh and the ordinary fixed graph are diagnostic controls. The workflow posts session, opening and repair tables. Rebuild them with `python3 tools/standing/summary.py --scope < standing.log`.
 
 Experimental implementation of [standing demands](https://github.com/Adapton/adapton-consensus/pull/53).
 No change to the standard or the meaning of ordinary thunks.
@@ -75,10 +75,10 @@ compare those two to isolate the implementation of a fixed graph.
 The treatment includes input representation, wiring, equality and
 scheduling. It does not isolate a priority queue alone.
 
-* Scope at 50k uses one and eight spellings. Keep the original General
-  trie and Bespoke exports as separate baselines. The fixed variants use
-  the peer's chain of environments. They do not accelerate the original
-  trie or perform its nested puts.
+* Scope at 50k uses one and eight spellings. The 100k eight-spelling
+  stress case removes binders with the most uses in later chunks.
+  The primary Standing rows use the original checker and its publications.
+  The peer-shaped control stays in the raw log as `standing`.
 * Reversal at 50k keeps the K10 omission and restoration schedule.
   The original publishes a stream and tree. Both controls produce
   the peer's tree and check chunk identities and contents.
@@ -92,3 +92,34 @@ scheduling. It does not isolate a priority queue alone.
 
 Graph search remains a separate question. Establish a polished trace
 and a measured JSI advantage before drawing conclusions about it.
+
+## Standing demand for the original scope algorithms
+
+Run `python3 tools/standing/run.py --scope` in the workflow environment.
+Omit the flag to include reversal and both sorts and omit it from the
+summary command as well. The workflow focuses on scope.
+
+Standing.loop uses source order as the fixed rank of each chunk. It
+reuses Loop's construction of step thunks and destination cells. It
+replaces only the traversal tree. Registration forces each chunk once.
+When ordinary signaling marks an edge in one of these thunks, an index
+records its rank. At the end of a batch, the group takes the least pending
+rank and forces that thunk. Writes can wake later readers during repair.
+Repeated signals for the same pending rank coalesce. Importantly a step
+can return the same environment handle and still change a cell that a
+later step reads. The schedule listens to the actual DCG signals.
+
+Use this mode for a fixed sequence with unique names, editor writes to
+inputs and forward-only publication. Stabilize before inspecting the output
+cells. Release removes the scheduling index entries. This is an editor
+observation of an ordered loop, not a pure map body or a new History event.
+
+For each client the driver retains the source chunks, original step,
+check, read/lookup, direct/general and output functions. The only
+instrumentation inside the step is a check-mode log of chunk indices.
+The run checks all outputs against the independent oracle. It also checks
+the exact sequence of evaluated steps per demand against ordinary Adapton
+for the same algorithm, and across native and Chrome. STEPS records give
+the opening count, total repair count and maximum per edit. Timing runs
+exclude the log and oracle. Compare sd-general with general, sd-bespoke
+with bespoke, and both with peer on the identical schedule.

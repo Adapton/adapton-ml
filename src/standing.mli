@@ -39,3 +39,13 @@ val value : 'a observer -> 'a
 
 (** Diagnostic count of source and map evaluations since creation. *)
 val evaluations : region -> int
+
+(** Observe a destination-passing loop in source order. Uses Loop's
+    step thunks and destinations with a fixed schedule instead of its
+    traversal tree. The step function may read dynamic dependencies
+    and publish to later steps. Use unique symbols, reserve the loop's
+    names, never write backwards, and edit cells via put or poke.
+    Registration runs all steps. Stabilization forces signaled chunks
+    in order, including those signaled by earlier steps. *)
+val loop : group -> name:Symbol.t -> ?k:int -> (Symbol.t * 'x) array ->
+  init:'s -> ('s Engine.cell -> Symbol.t -> 'x -> 's) -> unit observer

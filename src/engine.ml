@@ -118,7 +118,11 @@ let counting = ref true
 
 (* (mutable, so that a meta-time tick or a new edge allocates nothing: Incremental's state is a record of mutable fields
    too; [scratch] copies it) *)
+module Standing_readers = Hashtbl.Make (Symbol)
+
 type engine = {
+  (* Optional scheduling index. Never run a thunk from inside signal. *)
+  mutable standing : (unit -> unit) Standing_readers.t option;
   mutable next_edge : int;
   mutable stack : frame list;
   mutable space : Symbol.t option;
@@ -137,6 +141,7 @@ let first_edge_id = 1001
 
 let fresh () =
   {
+    standing = None;
     next_edge = first_edge_id;
     stack = [];
     space = None;
@@ -678,6 +683,13 @@ let signal (target : slot) (fresh : value option) (from : History.node_id) =
               in
               if misaligned then begin
                 set_signaled edge true;
+                (match !e.standing with
+                 | None -> ()
+                 | Some readers when edge.source != nowhere ->
+                     (match Standing_readers.find_opt readers edge.source.name with
+                      | Some enqueue -> enqueue ()
+                      | None -> ())
+                 | Some _ -> ());
                 if log_on then
                   Printf.eprintf "signal edge %d -> %s from %s\n" edge.id (Symbol.to_string t.name)
                     (if edge.source == nowhere then "top" else Symbol.to_string edge.source.name);
@@ -1172,12 +1184,12 @@ let copy_graph (gr : graph) (stack : frame list) =
 (** [scratch f]: run [f], then put the graph back as it was (Fumola: [A.scratch]). [f] runs on a copy of the graph
     (made in time linear in the graph), which is then dropped; the history's lists are persistent. *)
 let scratch (f : unit -> 'r) : 'r =
-  let saved = { !e with next_edge = !e.next_edge } in
+  let saved = !e in
   let saved_graph = !g in
   let saved_buf = !trace_buf and saved_len = !trace_len in
   let copy, stack, buf = copy_graph saved_graph saved.stack in
   g := copy;
-  e := { saved with stack };
+  e := { saved with stack; standing = None };
   trace_buf := buf;
   let restore () =
     e := saved;

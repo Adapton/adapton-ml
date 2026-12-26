@@ -24,6 +24,40 @@ def controls(body):
         yield f'let {name} =\n let module I = Adapters.{backend} () in\n' + body
 
 
+def original_scopes(code):
+    """Keep step, check, direct, general and lookup from the polished sources."""
+    old = ' let lp=Loop.make ~name:(Symbol.text "scope") items ~init f in'
+    assert code.count(old) == 1
+    code = code.replace(old, """
+ let ask =
+  if ordered then (
+    let group = Standing.group () in
+    ignore (Standing.loop group ~name:(Symbol.text "scope") items ~init f);
+    fun () -> Standing.stabilize group)
+  else (
+    let lp=Loop.make ~name:(Symbol.text "scope") items ~init f in
+    fun () -> ignore(force(Option.get lp.root))) in""")
+    code = code.replace(' let ask ()=ignore(force(Option.get lp.root)) in','')
+    code = code.replace('let incremental init f=', """let requested = args.(5)
+let ordered = requested="sd-general" || requested="sd-bespoke"
+let ordinary = match requested with
+ | "sd-general" -> "general" | "sd-bespoke" -> "bespoke" | other -> other
+let calls = ref []
+let incremental init f=""")
+    # Instrument check runs only. Compare the ordered step sequence, including
+    # demand boundaries, with the ordinary client of the same algorithm.
+    code = code.replace('let step read publish', 'let visited = ref []\nlet step read publish')
+    code = code.replace('let env=get before in','if mode="check" then visited:=a:: !visited;\n let env=get before in')
+    code = code.replace('  ask();times.', '  ask();if mode="check" then (calls:=(-1):: !visited @ !calls; visited:=[]);times.')
+    code = code.replace('Sys.getenv_opt "SCOPE_EDITS" = Some "reach"', 'args.(6)="reach"')
+    code = code.replace('match client with', 'match ordinary with')
+    code = code.replace('seed,client,width=', 'seed,_client,width=')
+    code = code.replace('Stdlib.List.mem args.(5)', 'Stdlib.List.mem ordinary')
+    code = code.replace('if args.(5)="general"', 'if ordinary="general"')
+    assert 'Standing.loop group' in code and 'calls:=' in code
+    return code
+
+
 def driver(case):
     if case == 'sort':
         d = src / 'demand'
@@ -59,15 +93,17 @@ def driver(case):
     code = code.replace('then peer() else', 'then peer() else if args.(5)="fixed" then fixed() else if args.(5)="standing" then standing() else')
     code = code.replace('| "peer"->peer()', '| "peer"->peer() | "fixed"->fixed() | "standing"->standing()')
     assert code.count('fixed()') == 1
+    code = original_scopes(code)
+    export = finish.replace('^ints edits)', '^ints edits^"#"^ints (Array.of_list !calls))')
     encode = 'x = x' if case=='single' else '(key,op) = key*3+op'
     return ('let samples = ref [||]\n' + code[:code.rindex(' )times;')]
-            + ' )times; samples := times\nlet encode ' + encode + '\n' + finish)
+            + ' )times; samples := times\nlet encode ' + encode + '\n' + export)
 
 
-def build():
+def build(scopes_only=False):
     work = here/'generated'
     work.mkdir(exist_ok=True)
-    cases = ['single','scope','reversal','sort']
+    cases = ['single','scope'] if scopes_only else ['single','scope','reversal','sort']
     rules, targets = [], []
     adapters = 'module Adapters = struct\n'+(here/'adapters.ml').read_text()+'\nend\n'
     check = 'let () = let b=ref false in assert (b:=true;true); if not !b then failwith "assertions off"\n'
@@ -90,18 +126,23 @@ def build():
 def run(chrome, folder, case):
     sort = case in ('sort','first')
     exe = 'sort' if sort else case
-    scope = case in ('scope','single')
-    n = 100000 if sort else 50000
+    scope = case in ('scope','single','reach')
+    if case=='reach':
+        exe='scope'
+    n = 100000 if sort or case=='reach' else 50000
     clients = ['fresh','fixed','standing'] + (['general','bespoke'] if scope else ['adapton']) + (['incremental','structural'] if sort else ['peer'])
+    if scope:
+        clients=['general','sd-general','bespoke','sd-bespoke','peer','standing','fresh']
+    reference={}
     for env in (['native'] if sort else ['native','chrome']):
         if env=='chrome':
-            script=(folder/(env+case+'.bc.js')).read_text()
+            script=(folder/(env+exe+'.bc.js')).read_text()
         for seed in ([17,42,73] if scope else [12345,12346,12347]):
             def sample(client,mode):
                 if sort:
                     args = [str(seed),'first' if case=='first' else '100',client,mode]
                 elif scope:
-                    args = [mode,str(n),'9',str(seed),client,'8' if case=='scope' else '1']
+                    args = [mode,str(n),'9',str(seed),client,'8' if exe=='scope' else '1',case]
                 else:
                     args = [mode,str(n),str(seed),'0',client]
                 if env=='native':
@@ -119,7 +160,15 @@ def run(chrome, folder, case):
                     page.close()
             checks=[sample(c,'check') for c in clients]
             if scope:
-                assert len(set(checks))==1
+                schedule, calls = zip(*(v.split('#') for v in checks))
+                assert len(set(schedule))==1 and reference.setdefault(seed,schedule[0])==schedule[0]
+                traces=dict(zip(clients,calls))
+                for algo in ('general','bespoke'):
+                    trace=traces[algo]
+                    assert trace==traces['sd-'+algo] and trace.count('-1')==129
+                    assert reference.setdefault((seed,algo),trace)==trace
+                    counts=[len([x for x in group.split(',') if x]) for group in trace.split('-1')[1:]]
+                    print('STEPS',case,env,seed,algo,counts[-1],sum(counts[:-1]),max(counts[:-1]))
             print('CHECK',case,env,seed)
             for i in range(len(clients)):
                 for c in clients[i:]+clients[:i]:
@@ -129,9 +178,10 @@ def run(chrome, folder, case):
 
 
 if __name__=='__main__':
-    folder=build()
+    scopes_only='--scope' in sys.argv
+    folder=build(scopes_only)
     with sync_playwright() as pw:
         chrome=pw.chromium.launch(executable_path=shutil.which('google-chrome'))
-        for case in ['single','scope','reversal','first','sort']:
+        for case in ['single','scope','reach'] + ([] if scopes_only else ['reversal','first','sort']):
             run(chrome,folder,case)
         chrome.close()

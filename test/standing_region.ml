@@ -63,3 +63,39 @@ let () =
   rejects (fun () -> S.set_equal arr (=));
   reset ();
   rejects (fun () -> S.set k 4)
+
+let () =
+  (* A changed destination must wake later chunks in this same batch.
+     Step 2 can stop reading step 1, and step 4 reads step 0 directly. *)
+  let g = S.group () in
+  let cells = Array.init 6 (fun i -> cell (Symbol.nat i) 1) in
+  let items = Array.mapi (fun i c -> Symbol.nat (20+i),(i,c)) cells in
+  let calls = ref [] and result = Array.make 6 0 in
+  let step before _ (i,c) =
+    calls := i :: !calls;
+    let x = get c in
+    let y = if i=4 then get cells.(0) else if x=0 then 0 else get before in
+    result.(i) <- x+y;
+    result.(i) in
+  let o = S.loop g ~name:(n "sequence") items ~init:0 step in
+  let expect order values =
+    assert (Stdlib.List.rev !calls = order && result=values);
+    calls := [] in
+  expect [0;1;2;3;4;5] [|1;2;3;4;2;3|];
+  poke cells.(2) 0; put cells.(0) 3; put cells.(0) 2;
+  S.stabilize g;
+  expect [0;1;2;3;4;5] [|2;3;0;1;3;4|];
+  put cells.(1) 5;
+  S.value o;
+  expect [1] [|2;7;0;1;3;4|];
+  scratch (fun () -> put cells.(0) 9);
+  S.stabilize g;
+  assert (!calls=[]);
+  put cells.(2) 1;
+  S.stabilize g;
+  expect [2;3] [|2;7;8;9;3;4|];
+  put cells.(0) 0; put cells.(0) 2; S.stabilize g;
+  assert (!calls=[]);
+  S.release o;
+  put cells.(0) 9; S.stabilize g;
+  assert (!calls=[])

@@ -26,7 +26,8 @@ type 'a t = { job : job; mutable cached : 'a option; mutable equal : 'a -> 'a ->
 type 'a input = { src : 'a t; pending : 'a ref }
 type group = { state : Engine.engine; mutable roots : (unit -> unit) list }
 type 'a observer = {
-  group : group; root : 'a Engine.thunk; demand : unit -> unit; mutable live : bool
+  group : group; read : unit -> 'a; demand : unit -> unit;
+  detach : unit -> unit; mutable live : bool
 }
 
 let check r =
@@ -153,17 +154,20 @@ let outside g =
   if g.state != !Engine.e || g.state.stack <> [] then
     invalid_arg "Standing: observation requires the original editor"
 
-let observe group root =
+let register group read detach =
   outside group;
-  let demand () = ignore (Engine.force root) in
-  demand ();
+  let demand () = ignore (read ()) in
+  (try demand () with exn -> detach (); raise exn);
   group.roots <- demand :: group.roots;
-  {group; root; demand; live=true}
+  {group; read; demand; detach; live=true}
+
+let observe group root = register group (fun () -> Engine.force root) ignore
 
 let release obs =
   outside obs.group;
   if obs.live then (
     obs.live <- false;
+    obs.detach ();
     obs.group.roots <- Stdlib.List.filter (fun f -> f != obs.demand) obs.group.roots)
 
 let stabilize group =
@@ -173,4 +177,53 @@ let stabilize group =
 let value obs =
   if not obs.live then invalid_arg "Standing: released observer";
   outside obs.group;
-  Engine.force obs.root
+  obs.read ()
+
+(* A destination-passing loop is already topologically ordered. Only
+   the schedule is fixed. Keep every step's dynamic trace in Adapton. *)
+module Pending = Set.Make (Int)
+
+let loop group ~name ?(k=0) items ~init f =
+  outside group;
+  let module H = Engine.Standing_readers in
+  let state = group.state in
+  let readers = match state.standing with
+    | Some table -> table
+    | None -> H.create (Array.length items) in
+  let _, steps = Loop.prepare ~name ~k items ~init f in
+  let pending = ref Pending.empty and running = ref false in
+  let first = ref true and current = ref (-1) and failed = ref false in
+  let enqueue i () =
+    if !running && i <= !current then
+      failed := true;
+    if not !first then pending := Pending.add i !pending in
+  let run i =
+    current := i;
+    Engine.force steps.(i);
+    if !failed then invalid_arg "Standing.loop: write to a settled step" in
+  let demand () =
+    if !failed || !running then invalid_arg "Standing.loop: failed or reentrant demand";
+    running := true;
+    current := -1;
+    try
+      if !first then (
+        for i=0 to Array.length steps-1 do run i done;
+        first := false)
+      else
+        while not (Pending.is_empty !pending) do
+          let i = Pending.min_elt !pending in
+          pending := Pending.remove i !pending;
+          run i
+        done;
+      running := false
+    with exn ->
+      failed := true;
+      running := false;
+      raise exn in
+  let detach () =
+    Array.iter (fun step -> H.remove readers (Engine.thunk_name step)) steps;
+    if H.length readers=0 then state.standing <- None in
+  Array.iteri (fun i step ->
+    H.add readers (Engine.thunk_name step) (enqueue i)) steps;
+  state.standing <- Some readers;
+  register group demand detach
