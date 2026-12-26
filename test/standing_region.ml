@@ -198,3 +198,34 @@ let () =
   assert (force user=11);
   S.release o; S.set input 7;
   assert (force user=15)
+
+let () =
+  (* One arm reaches the join through unary maps before the other
+     input has run. Never use that arm's height as the frontier. *)
+  Stdlib.List.iter (fun reverse ->
+    reset ();
+    let r = S.create ~clock:(n "fork") in
+    let a = S.input r 1 and b = S.input r 2 in
+    let left = S.map (S.map (S.watch a) ~f:succ) ~f:succ in
+    let right = S.map (S.watch b) ~f:(fun x -> x*10) in
+    let calls = ref [] in
+    let out = S.map2 left right ~f:(fun x y ->
+      calls := (x,y):: !calls; x+y) in
+    let t = S.thunk ~name:(n "fork-out") out in
+    assert (force t=23);
+    if reverse then (S.set a 4; S.set b 7) else (S.set b 7; S.set a 4);
+    assert (force t=76 && !calls=[(6,70); (3,20)]);
+    S.set a 5;
+    assert (force t=77 && S.evaluations r=16)
+  ) [false;true]
+
+let () =
+  reset ();
+  let r = S.create ~clock:(n "same-input") in
+  let x = S.input r 2 in
+  let y = S.map (S.watch x) ~f:(fun n -> n mod 2) in
+  let out = S.map2 y y ~f:( + ) in
+  let t = S.thunk ~name:(n "duplicate") out in
+  assert (force t=0);
+  S.set x 4; assert (force t=0 && S.evaluations r=5);
+  S.set x 5; assert (force t=2 && S.evaluations r=8)

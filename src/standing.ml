@@ -25,7 +25,7 @@ and job = {
   mutable selected : bool;
   mutable dirty : bool;
   mutable queued : bool;
-  mutable run : unit -> unit;
+  mutable run : unit -> bool;
 }
 
 type 'a t = { job : job; mutable cached : 'a option; mutable equal : 'a -> 'a -> bool }
@@ -79,15 +79,15 @@ let make region children compute =
   if region.sealed then invalid_arg "Standing: sealed region";
   let rank = Stdlib.List.fold_left (fun h j -> max h (j.rank+1)) 0 children in
   let job = {region; rank; children; parents=[]; active=false; selected=true; dirty=true; queued=false;
-             run=ignore} in
+             run=(fun () -> false)} in
   let t = {job; cached=None; equal=(==)} in
   job.run <- (fun () ->
     job.dirty <- false;
     region.count <- region.count+1;
     let v = compute () in
     match t.cached with
-    | Some old when t.equal old v -> ()
-    | _ -> t.cached <- Some v; Stdlib.List.iter enqueue job.parents);
+    | Some old when t.equal old v -> false
+    | _ -> t.cached <- Some v; true);
   t
 
 let set_equal x equal =
@@ -138,9 +138,28 @@ let first_bit mask =
   let c = if (mask lsr b) land 3 = 0 then b+2 else b in
   if (mask lsr c) land 1 = 0 then c+1 else c
 
-let run_job j =
-  j.queued <- false;
-  j.run ()
+(* The only consumer can bypass the queue if it has no other input
+   or if its height is known to be safe. Keep the original frontier
+   through a direct chain: skipping a unary node does not make a join
+   safe while a sibling is still pending. Fan-out uses normal enqueue. *)
+let rec propagate limit j =
+  if j.run () then
+    match j.parents with
+    | [p] when p.selected && not p.queued &&
+        (p.rank <= limit || (match p.children with [_] -> true | _ -> false)) ->
+        propagate limit p
+    | parents -> Stdlib.List.iter enqueue parents
+
+let rec run_bucket r rank = function
+  | [] -> ()
+  | j :: rest ->
+      j.queued <- false;
+      let limit =
+        if rest <> [] then -1
+        else if r.high < 0 then max_int
+        else rank + 1 in
+      propagate limit j;
+      run_bucket r rank rest
 
 let drain r =
   let word = ref 0 in
@@ -151,7 +170,8 @@ let drain r =
       r.ready.(!word) <- bits land (bits-1);
       let jobs = r.buckets.(i) in
       r.buckets.(i) <- [];
-      Stdlib.List.iter run_job jobs)
+      if i = r.high then r.high <- -1;
+      run_bucket r i jobs)
   done;
   r.high <- -1
 

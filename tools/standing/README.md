@@ -1,6 +1,27 @@
 # Adapton Standing Demand
 
-This comparison reports ordinary Adapton, Adapton Standing Demand and Jane Street Incremental (JSI). Fresh and the ordinary fixed graph are diagnostic controls. For the original checker tables, pipe the output of `python3 tools/standing/run.py --scope` to `python3 tools/standing/summary.py --scope`. The current workflow measures the separate fixed-graph repair experiment below.
+This comparison reports ordinary Adapton, Adapton Standing Demand and Jane Street Incremental (JSI). Fresh and the ordinary fixed graph are diagnostic controls. For the original checker tables, pipe the output of `python3 tools/standing/run.py --scope` to `python3 tools/standing/summary.py --scope`. The current workflow measures direct parent recomputation.
+
+## Direct parent recomputation
+
+Use `opam exec -- python3 -u tools/standing/probe.py`. The driver compares
+JSI (peer), indexed Export before and after the change (prior, standing),
+and Deferred before and after (previous, deferred). The previous scheduler
+is reconstructed from the implementation and matches the pre-Loop section
+of standing.ml at 165e409. Each run keeps opening, the first 128 repairs
+and the next 1,024 repairs separate, as below.
+
+An unqueued, selected sole parent may run directly if it is unary, if
+no work remains, or if it is at the next height after a completed bucket.
+A chain carries the original safe height forward. Traversing a unary
+map does not prove another child of the next join is current.
+
+After the schedule and seed, WORK gives first omitted slot, chunk count,
+queue insertions, jobs, cutoffs, direct unary steps, direct non-unary
+steps with no work remaining, direct non-unary steps at the frontier and
+the five JSI counters described below. Checking asserts agreement on job
+and change counts with the old queue and JSI, and accounts for every
+evaluation. Counts use separate check paths.
 
 Experimental implementation of [standing demands](https://github.com/Adapton/adapton-consensus/pull/53).
 No change to the standard or the meaning of ordinary thunks.
@@ -102,7 +123,7 @@ be able to force the result or when the region imports outside values.
 
 ## A direct observer with an ordinary named export
 
-On the subsequent revision, run the same probe command. The measured
+At 165e409, run the same probe command. The measured
 clients are peer, standing, local, deferred and periodic. The last two
 replace scan and direct. The dense counter runs are still check-only.
 
