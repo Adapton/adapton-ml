@@ -73,6 +73,10 @@ def run(chrome,n):
     if polish:
         assert pattern=='root'
         methods=['scan','indexed','compact','overlay','split','patch']
+    sites = len(sys.argv)>3 and sys.argv[3]=='sites'
+    if sites:
+        assert pattern=='root'
+        methods=['scan','sites','pages','named','compact','patch']
     dual='direct' if unit else 'dual'
     seeds = [17,42,73]
 
@@ -105,6 +109,15 @@ def run(chrome,n):
         assert h==sample('chrome','deferred' if pattern=='root' else 'tree' if tree else 'named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
         Path('forest-history.json').write_text(json.dumps(h))
         print('HISTORY matched')
+    if sites:
+        k=3
+        for m in ['sites','pages','maximum']:
+            for env in ['native','chrome']:
+                sample(env,m,'probe',n,0,17,8)
+            h=sample('native',m,'history',32,0,17,8)
+            assert h==sample('chrome',m,'history',32,0,17,8)
+            Path(f'forest-history-{m}.json').write_text(json.dumps(h))
+            print('PROBE and HISTORY matched',m)
     if polish and n==100000:
         for m in ['indexed','compact','overlay']:
             h=sample('native',m,'history',32,0,17,8)
@@ -126,7 +139,7 @@ def run(chrome,n):
                             print('DUAL',env,n,width,seed,result if isinstance(result,str) else 'ok')
                             continue
                         a,w,lens=result
-                        if tree and m not in ('scan','patch','overlay'):
+                        if tree and m not in ('scan','patch','overlay','named'):
                             assert sum(lens)==n//4
                             record('sizes',seed,m,env,lens)
                             if seed==17 and m in ('tree','compact') and env=='native':
@@ -139,8 +152,8 @@ def run(chrome,n):
                         work[env,m,seed]=w
                         record('check',seed,m,env,a,w,h)
                 print('CHECK',n,width,seed)
-                for rep in range(6 if polish and n==100000 else 3):
-                    i=rep if polish and n==100000 else 2*rep if pattern=='root' else rep if tree else 3*rep
+                for rep in range(6 if (polish or sites) and n==100000 else 3):
+                    i=rep if (polish or sites) and n==100000 else 2*rep if pattern=='root' else rep if tree else 3*rep
                     for m in methods[i:]+methods[:i]:
                         for env in ['native','chrome']:
                             a=sample(env,m,'time',n,width,seed)

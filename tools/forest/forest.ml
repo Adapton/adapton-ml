@@ -400,7 +400,141 @@ let tree_client k =
       let root,send = build start in observe (edit send) root
   | _ -> invalid_arg client
 
+(* A wire edit contains only changed (site, predecessor) pairs. Discard
+   slot identity and unchanged neighbors before handing it to the client. *)
+let wires =
+  if client="sites" || client="pages" || client="maximum" then (
+    let p = parents () in
+    Array.map (fun change ->
+      let writes = ref [] in
+      update (fun i j ->
+        if p.(i)<>j then (p.(i)<-j; writes:=(i,j):: !writes)) change;
+      !writes) edits)
+  else [||]
+
+(* An unopened input page contains whole initial records. Its immutable
+   fold is valid until a link is written in that page. Both endpoints
+   of every new link are opened, so there can be no outgoing dependency
+   from a cold reader to a live site. Pages never close on undo. *)
+type part = Cold of int * int * int | Live of int * int
+type view = Static of int | Dynamic of int thunk
+type region =
+  | Range of int * int array array * part list
+  | Branch of int * index * index
+and index = region * view
+let read_view = function Static x -> x | Dynamic t -> force t
+
+let site_tree k page join =
+  let pred i = cell_at (Symbol.nat (i+1)) in
+  let name i = Symbol.nat (n+1+i) in
+  let site i = force (thunk_at (name i)) in
+  let eval i =
+    let j = get (pred i) in
+    weights.(i) + (if j<0 then 0 else site j) in
+  let open_record writes a =
+    links (fun i j -> if not (Stdlib.List.mem_assoc i writes) then put (pred i) j; ignore (thunk (name i) eval i)) a in
+  let cold a l h =
+    let t = ref 0 in
+    for x=l to h-1 do
+      let v = ref 0 and ids = a.(x) in
+      for j=0 to Array.length ids-1 do
+        v := !v + weights.(ids.(j)); t := join !t !v
+      done
+    done;
+    Cold (l,h,!t) in
+  let rec build = function
+    | Scores _ -> assert false
+    | Leaf (_,lo,a) ->
+        let group = cold a 0 (Array.length a) in
+        let total = match group with Cold (_,_,v) -> v | _ -> assert false in
+        Range (lo,a,[group]),Static total
+    | Fork (_,cut,l,r) ->
+        let a = build l and b = build r in
+        Branch (cut,a,b),Static (join (read_view (snd a)) (read_view (snd b))) in
+  let live a parts =
+    Stdlib.List.fold_left (fun acc -> function
+      | Cold (_,_,v) -> join acc v
+      | Live (l,h) ->
+          let t = ref acc in
+          for x=l to h-1 do
+            Array.iter (fun i -> t := join !t (site i)) a.(x)
+          done; !t) 0 parts in
+  let rec promote writes id ((reg,_) as old) ids =
+    if ids=[] then old else
+    let node f = Dynamic (thunk (Symbol.nat (2*n+id)) f ()) in
+    match reg with
+    | Branch (cut,l,r) ->
+        let left,right = Stdlib.List.partition (fun i -> i<cut) ids in
+        let a = promote writes (id*2) l left in
+        let b = promote writes (id*2+1) r right in
+        if a==l && b==r then old else
+        Branch (cut,a,b),node (fun () ->
+          let x = read_view (snd a) in join x (read_view (snd b)))
+    | Range (lo,a,parts) ->
+        let rec split x = function
+          | [] -> assert false
+          | (Live (_,h) as p)::ps ->
+              if x<h then failwith "duplicate page" else p::split x ps
+          | (Cold (l,h,_) as p)::ps ->
+              if x>=h then p::split x ps else (
+                assert (x>=l);
+                let i = x/page*page in
+                let j = min h (i+page) in
+                for y=i to j-1 do open_record writes a.(y) done;
+                let tail = if j=h then ps else cold a j h::ps in
+                let rest = Live (i,j)::tail in
+                if i=l then rest else cold a l i::rest) in
+        let next = Stdlib.List.fold_left (fun ps i -> split (i-lo) ps) parts ids in
+        Range (lo,a,next),node (fun () -> live a next) in
+  let start = build (blocks k) in
+  let cmd = cell (Symbol.text "wires") (0,start,M.empty,[]) in
+  let root = thunk (Symbol.text "total") (fun () ->
+    let _,tree,seen,writes = get cmd in
+    (* Address translation uses original storage positions only. It
+       does not follow either the old or the new logical paths. *)
+    let add (seen,ids) i =
+      if i<0 || M.mem (i/(4*page)) seen then seen,ids
+      else M.add (i/(4*page)) () seen,(i/4)::ids in
+    let seen,ids = Stdlib.List.fold_left (fun acc (i,j) -> add (add acc i) j)
+      (seen,[]) writes in
+    let next = promote writes 1 tree ids in
+    Stdlib.List.iter (fun (i,j) -> put (pred i) j) writes;
+    next,seen,read_view (snd next)) () in
+  let current = ref (start,M.empty) and version = ref 0 and pending = ref false in
+  let send writes =
+    if !pending then invalid_arg "demand before another edit";
+    incr version; pending := true;
+    let t,seen = !current in put cmd (!version,t,seen,writes) in
+  let ask () =
+    let t,seen,v = force root in
+    current := (t,seen); pending := false; v in
+  send,ask
+
+let site_client () =
+  let join = if client="maximum" then max else plus in
+  let send,ask = site_tree (int 8) (if client="pages" then 4 else 1) join in
+  let probe () =
+    (* A single changed guard with untouched descendants across leaves.
+       Neither a list of affected readers nor a path is sent to the root. *)
+    let p = parents () in
+    let rec value i = if i<0 then 0 else weights.(i)+value p.(i) in
+    let test writes =
+      Stdlib.List.iter (fun (i,j) -> p.(i)<-j) writes;
+      send writes;
+      let total = ref 0 in
+      for i=0 to n-1 do total := join !total (value i) done;
+      if ask () <> !total || ask () <> !total then failwith "wire probe" in
+    let a = n-4 and b = n/2/4*4 in
+    test [a,3]; test [b,3]; test [1,-1]; test [1,0];
+    test [a,-1;b,-1]; test [0,a+3]; test [0,-1;a,3]; test [a,-1] in
+  let pos = ref 0 in
+  (fun _ -> send wires.(!pos); incr pos),(fun () ->
+    let v = ask () in
+    if mode="probe" && !pos=steps then probe ();
+    v)
+
 let create () =
+  if Array.length wires>0 then site_client () else
   if client="compact" then compact (int 8) else
   if client="overlay" then overlay () else
   if client="tree" || client="split" || client="deferred" || client="indexed" then tree_client (int 8) else
@@ -455,7 +589,10 @@ let () =
         answers.(i) <- v;
         if mode<>"time" then (
           if i=0 then before := counters () else apply slots edits.(i-1);
-          if v<>oracle slots then failwith ("answer mismatch at "^string_of_int i))
+          let expected = if client="maximum" then
+            Array.fold_left (fun t ids -> max t (Array.fold_left (fun a i -> a+weights.(i)) 0 ids)) 0 slots
+            else oracle slots in
+          if v<>expected then failwith ("answer mismatch at "^string_of_int i))
       done;
       if mode="history" then History.to_json (history ())
       else if mode="time" then "["^String.concat "," (Array.to_list (Array.map (Printf.sprintf "%.3f") time))^"]"
