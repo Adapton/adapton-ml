@@ -1,8 +1,8 @@
-(** Experimental, fixed, pure DAG behind one ordinary named thunk.
+(** Experimental, fixed, pure DAG behind ordinary named thunks.
     Build in the editor. Use immutable values. Map functions must be pure
     and must not use the engine. An import may read cells and force
     upstream thunks, but must not write or depend on the export.
-    Reserve both supplied names for the lifetime of the region. *)
+    Reserve all supplied names for the lifetime of the region. *)
 type region
 type 'a t
 type 'a input
@@ -25,6 +25,12 @@ val height : 'a t -> int
 (** Seal the graph. Only ancestors of this output participate.
     Use [map2] to bundle several results sharing a single demand. *)
 val thunk : name:Symbol.t -> 'a t -> 'a Engine.thunk
+
+(** Two independently forceable outputs of one fixed region. Reserve
+    distinct names. Each refresh scans the selected dependency set.
+    Inactive work remains cached and may be marked dirty. *)
+val pair : left:Symbol.t -> right:Symbol.t -> 'a t -> 'b t ->
+  'a Engine.thunk * 'b Engine.thunk
 
 (** Observations belong to an editor group. Registration forces the root.
     Ordinary thunks may be observed as well. *)

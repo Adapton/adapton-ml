@@ -1,4 +1,4 @@
-(* One region has one demand set. Static heights avoid dynamic cycle
+(* A region has a fixed set of exports. Static heights avoid dynamic cycle
    checks. The ordinary thunk owns the ordered trace of boundary reads. *)
 type region = {
   engine : Engine.engine;
@@ -18,6 +18,8 @@ and job = {
   children : job list;
   mutable parents : job list;
   mutable active : bool;
+  mutable selected : bool;
+  mutable dirty : bool;
   mutable queued : bool;
   mutable run : unit -> unit;
 }
@@ -45,7 +47,8 @@ let create ~clock =
    broken=false; buckets=[||]; high=(-1); sources=[]; count=0}
 
 let enqueue j =
-  if j.active && not j.queued then (
+  if j.active then j.dirty <- true;
+  if j.active && j.selected && not j.queued then (
     let r = j.region in
     j.queued <- true;
     r.buckets.(j.rank) <- j :: r.buckets.(j.rank);
@@ -59,10 +62,11 @@ let make region children compute =
   editor region;
   if region.sealed then invalid_arg "Standing: sealed region";
   let rank = Stdlib.List.fold_left (fun h j -> max h (j.rank+1)) 0 children in
-  let job = {region; rank; children; parents=[]; active=false; queued=false;
+  let job = {region; rank; children; parents=[]; active=false; selected=true; dirty=true; queued=false;
              run=ignore} in
   let t = {job; cached=None; equal=(==)} in
   job.run <- (fun () ->
+    job.dirty <- false;
     region.count <- region.count+1;
     let v = compute () in
     match t.cached with
@@ -147,6 +151,45 @@ let thunk ~name result =
   activate result.job;
   r.sources <- Stdlib.List.rev (Stdlib.List.filter (fun j -> j.active) r.sources);
   Engine.thunk name (fun () -> settle r result) ()
+
+(* Each ordinary export needs its own read trace. Retain the union of
+   both dependency sets, but only schedule work for the current force. *)
+let pair ~left ~right a b =
+  let r = a.job.region in
+  editor r;
+  if b.job.region != r || r.sealed || Symbol.equal left right then
+    invalid_arg "Standing.pair: mixed regions, sealed region or duplicate name";
+  r.sealed <- true;
+  r.buckets <- Array.make (1 + max (height a) (height b)) [];
+  let rec wire j =
+    if not j.active then (
+      j.active <- true;
+      j.selected <- false;
+      Stdlib.List.iter (fun child ->
+        child.parents <- j :: child.parents;
+        wire child) j.children) in
+  wire a.job;
+  wire b.job;
+  r.sources <- Stdlib.List.rev (Stdlib.List.filter (fun j -> j.active) r.sources);
+  let export name result =
+    let jobs = ref [] in
+    let rec visit j =
+      if not j.selected then (
+        j.selected <- true;
+        jobs := j :: !jobs;
+        Stdlib.List.iter visit j.children) in
+    visit result.job;
+    let clear () = Stdlib.List.iter (fun j -> j.selected <- false) !jobs in
+    clear ();
+    Engine.thunk name (fun () ->
+      check r;
+      Fun.protect ~finally:clear (fun () ->
+        Stdlib.List.iter (fun j ->
+          j.selected <- true;
+          if j.dirty then enqueue j) !jobs;
+        settle r result)) () in
+  let x = export left a in
+  x, export right b
 
 let group () = { state = !Engine.e; roots=[] }
 

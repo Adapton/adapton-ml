@@ -124,3 +124,12 @@ for the same algorithm, and across native and Chrome. STEPS records give
 the opening count, total repair count and maximum per edit. Timing runs
 exclude the log and oracle. Compare sd-general with general, sd-bespoke
 with bespoke, and both with peer on the identical schedule.
+
+### Two live outputs
+
+The standing_region test uses Standing.pair to demand two outputs of a
+shared graph independently. A release drops a demand. It keeps cached
+values and dirty flags for later ordinary forces. Each wrapper refresh
+scans its dependency set and checks imports to retain its own read trace.
+The shared clock can wake either wrapper. Evaluation counts exclude these
+scans and wrapper checks. This is a semantic test, not a timing result.

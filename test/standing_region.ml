@@ -99,3 +99,44 @@ let () =
   S.release o;
   put cells.(0) 9; S.stabilize g;
   assert (!calls=[])
+
+let () =
+  reset ();
+  let g = S.group () and r = S.create ~clock:(n "pair-clock") in
+  let x = S.input r 2 and y = S.input r 10 in
+  let d = S.map (S.watch x) ~f:(fun i -> 2*i) in
+  let a = S.map d ~f:succ and b = S.map2 d (S.watch y) ~f:( + ) in
+  rejects (fun () -> S.pair ~left:(n "a") ~right:(n "a") a b);
+  let l,h = S.pair ~left:(n "a") ~right:(n "b") a b in
+  let count k = assert (S.evaluations r = k) in
+  let u = S.observe g l in
+  assert (S.value u=5); count 3;
+  let v = S.observe g h in
+  assert (S.value v=14); count 5;
+  S.set x 3; S.stabilize g;
+  assert (S.value u=7 && S.value v=16); count 9;
+  S.release v;
+  S.set y 20; S.stabilize g; count 9;
+  S.set x 4; S.stabilize g; count 12;
+  let w = S.observe g h in
+  assert (S.value w=28); count 14;
+  S.release u; S.release w;
+  S.set x 5; S.stabilize g; count 14;
+  assert (force h=30); count 17;
+  assert (force l=11); count 18
+
+let () =
+  reset ();
+  let r = S.create ~clock:(n "imports") in
+  let flag = cell (n "flag") true and x = cell (n "x") 1 in
+  let y = cell (n "y") 7 in
+  let a = S.import r (fun () -> get (if get flag then x else y)) in
+  let l,h = S.pair ~left:(n "left") ~right:(n "right") a (S.map a ~f:succ) in
+  assert (force h=2 && force l=1);
+  put flag false;
+  assert (force l=7 && force h=8);
+  put y 9;
+  assert (force h=10 && force l=9);
+  let k = S.evaluations r in
+  put x 11;
+  assert (force l=9 && force h=10 && S.evaluations r=k)
