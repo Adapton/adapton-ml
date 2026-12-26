@@ -14,24 +14,26 @@ seeds = [17,42,73]
 def generate(case):
     code = run.driver(case)
     impl = (run.root/'src/standing.ml').read_text().split('module Pending')[0]
-    # Undo just the direct dispatch change to build the previous queue.
-    baseline = (impl.replace('mutable run : unit -> bool','mutable run : unit -> unit')
-                .replace('run=(fun () -> false)','run=ignore')
-                .replace('when t.equal old v -> false','when t.equal old v -> ()')
-                .replace('t.cached <- Some v; true','t.cached <- Some v; Stdlib.List.iter enqueue job.parents'))
-    a,b=baseline.index('(* The only consumer'),baseline.index('let drain r =')
-    baseline=baseline[:a]+'''let run_job j =
-  j.queued <- false;
-  j.run ()
-
-'''+baseline[b:]
-    baseline=baseline.replace('      if i = r.high then r.high <- -1;\n      run_bucket r i jobs)',
-                              '      Stdlib.List.iter run_job jobs)')
-    assert 'run_bucket' not in baseline
+    # Restore the previous sole-consumer rule and original edge wiring.
+    a,b=impl.index('(* At a fork'),impl.index('let rec propagate limit')
+    baseline=impl[:a]+'''(* The only consumer can bypass the queue if it has no other input
+   or if its height is known to be safe. Keep the original frontier
+   through a direct chain: skipping a unary node does not make a join
+   safe while a sibling is still pending. Fan-out uses normal enqueue. *)
+'''+impl[b:]
+    a,b=baseline.index('    | [] -> ()',baseline.index('let rec propagate')),baseline.index('let rec run_bucket')
+    baseline=baseline[:a]+'    | parents -> Stdlib.List.iter enqueue parents\n\n'+baseline[b:]
+    baseline=baseline[:baseline.index('(* Register each parent')]+baseline[baseline.index('let seal result ='):]
+    for fn in ['activate','wire']:
+        baseline=baseline.replace(f'      Stdlib.List.iter {fn} j.children;\n      link j',
+            f'''      Stdlib.List.iter (fun child ->
+        child.parents <- j :: child.parents;
+        {fn} child) j.children''')
     def wrap(name,body):
         return 'module '+name+' = struct\nmodule Engine = Adapton\n'+body+'\nend\n'
     def count(body):
         return (body.replace('j.queued <- true;', 'incr pushes; j.queued <- true;')
+                .replace('         if p.run ()', '         incr fork; if p.run ()')
                 .replace('region.count <-','incr jobs; region.count <-')
                 .replace('when t.equal old v ->', 'when t.equal old v -> incr stops;')
                 .replace('        propagate limit p', '''        (match p.children with
@@ -42,7 +44,8 @@ def generate(case):
     extra = '''
 let pushes, jobs, stops, unary, alone, frontier =
   ref 0,ref 0,ref 0,ref 0,ref 0,ref 0
-let counters = [pushes; jobs; stops; unary; alone; frontier]
+let fork = ref 0
+let counters = [pushes; jobs; stops; unary; alone; frontier; fork]
 ''' + wrap('Before',baseline) + wrap('Measured',count(impl)) + wrap('Previous',count(baseline))
     adapter = (run.here/'adapters.ml').read_text().split('module Scheduled () = struct')[1]
     a=code.index('let standing () =')
@@ -133,10 +136,10 @@ def main():
                                 candidates[last[key]]+=1
                         assert edits==sorted(candidates,key=lambda j:(-candidates[j],j))[:64]
                     counters=list(map(int,stats.split(',')))
-                    assert bitmap[0]==bitmap[1]==counters[1]==peer[0]
+                    assert bitmap[0]+sum(bitmap[3:])==bitmap[1]==counters[1]==peer[0]
                     assert bitmap[2]==counters[2]==peer[0]-peer[1]
                     assert counters[0]+sum(counters[3:])==counters[1]
-                    print('WORK',case,runtime,seed,edits[0],len(cuts),*counters,*peer,flush=True)
+                    print('WORK',case,runtime,seed,edits[0],len(cuts),bitmap[0],*counters,*peer,flush=True)
                     results={k:[] for k in clients}
                     for i in range(len(clients)):
                         for k in clients[i:]+clients[:i]:

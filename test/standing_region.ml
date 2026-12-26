@@ -229,3 +229,19 @@ let () =
   assert (force t=0);
   S.set x 4; assert (force t=0 && S.evaluations r=5);
   S.set x 5; assert (force t=2 && S.evaluations r=8)
+
+let () =
+  reset ();
+  let r = S.create ~clock:(n "multi") in
+  let x = S.input r 2 and y = S.input r 3 in
+  let a = S.watch x and b = S.watch y in
+  let l = S.map a ~f:succ and h = S.map2 a b ~f:( * ) in
+  let calls = ref [] in
+  let z = S.map2 l h ~f:(fun m n -> calls := (m,n):: !calls; m+n) in
+  let root = S.thunk ~name:(n "multi-out") (S.all [a;z;a;l;z]) in
+  assert (force root=[2;9;2;3;9]);
+  S.set x 4; assert (force root=[4;17;4;5;17]);
+  S.set y 5; S.set x 6; assert (force root=[6;37;6;7;37]);
+  S.set x 7; S.set y 8; assert (force root=[7;64;7;8;64]);
+  assert (!calls=[(8,56);(7,30);(5,12);(3,6)]);
+  assert (S.evaluations r=23)

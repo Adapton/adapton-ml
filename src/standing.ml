@@ -138,17 +138,30 @@ let first_bit mask =
   let c = if (mask lsr b) land 3 = 0 then b+2 else b in
   if (mask lsr c) land 1 = 0 then c+1 else c
 
-(* The only consumer can bypass the queue if it has no other input
-   or if its height is known to be safe. Keep the original frontier
-   through a direct chain: skipping a unary node does not make a join
-   safe while a sibling is still pending. Fan-out uses normal enqueue. *)
+(* At a fork no sibling can justify running a join above the next
+   height. Stop after that single hop and queue its successors. This
+   also bounds the call stack for nested forks. *)
+let rec fan_out limit = function
+  | [] -> ()
+  | p :: rest ->
+      (if p.selected && not p.queued &&
+          (p.rank <= limit || (match p.children with [_] -> true | _ -> false))
+       then (
+         if p.run () then Stdlib.List.iter enqueue p.parents)
+       else enqueue p);
+      fan_out limit rest
+
+(* A sole parent can inherit the original frontier. Taking a unary
+   shortcut does not make another input to a later join ready. *)
 let rec propagate limit j =
   if j.run () then
     match j.parents with
     | [p] when p.selected && not p.queued &&
         (p.rank <= limit || (match p.children with [_] -> true | _ -> false)) ->
         propagate limit p
-    | parents -> Stdlib.List.iter enqueue parents
+    | [] -> ()
+    | [p] -> enqueue p
+    | parents -> fan_out (min limit (j.rank+1)) parents
 
 let rec run_bucket r rank = function
   | [] -> ()
@@ -189,6 +202,15 @@ let settle r result =
   with exn ->
     r.running <- false; r.broken <- true; raise exn
 
+(* Register each parent once, even when map2 or all repeats a child.
+   Finish recursion before linking so any earlier link for this parent
+   is still at the head of that child's list. *)
+let link j =
+  Stdlib.List.iter (fun child ->
+    match child.parents with
+    | p :: _ when p == j -> ()
+    | _ -> child.parents <- j :: child.parents) j.children
+
 let seal result =
   let r = result.job.region in
   editor r;
@@ -198,9 +220,8 @@ let seal result =
   let rec activate j =
     if not j.active then (
       j.active <- true;
-      Stdlib.List.iter (fun child ->
-        child.parents <- j :: child.parents;
-        activate child) j.children;
+      Stdlib.List.iter activate j.children;
+      link j;
       enqueue j) in
   activate result.job;
   r.sources <- Stdlib.List.rev (Stdlib.List.filter (fun j -> j.active) r.sources)
@@ -223,9 +244,8 @@ let pair ~left ~right a b =
     if not j.active then (
       j.active <- true;
       j.selected <- false;
-      Stdlib.List.iter (fun child ->
-        child.parents <- j :: child.parents;
-        wire child) j.children) in
+      Stdlib.List.iter wire j.children;
+      link j) in
   wire a.job;
   wire b.job;
   r.sources <- Stdlib.List.rev (Stdlib.List.filter (fun j -> j.active) r.sources);
