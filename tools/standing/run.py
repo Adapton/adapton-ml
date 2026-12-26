@@ -6,7 +6,9 @@ import shutil
 import subprocess as sp
 import sys
 
+import os
 here = Path(__file__).resolve().parent
+SEEDS = [int(x) for x in os.environ.get('STANDING_SEEDS', '17 42 73').split()]
 src = here.parent / 'report030'
 sys.path.insert(0, str(src))
 from browser import browser, native, root, finish
@@ -137,7 +139,7 @@ def run(chrome, folder, case):
     for env in (['native'] if sort else ['native','chrome']):
         if env=='chrome':
             script=(folder/(env+exe+'.bc.js')).read_text()
-        for seed in ([17,42,73] if scope else [12345,12346,12347]):
+        for seed in (SEEDS if scope else [12345,12346,12347]):
             def sample(client,mode):
                 if sort:
                     args = [str(seed),'first' if case=='first' else '100',client,mode]

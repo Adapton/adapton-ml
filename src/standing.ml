@@ -373,8 +373,8 @@ let value obs =
 
 (* A destination-passing loop is already topologically ordered. Only
    the schedule is fixed. Keep every step's dynamic trace in Adapton. *)
-module Pending = Set.Make (Int)
-
+(* Pending ranks: a binary min-heap of ints with a queued flag per rank,
+   so a signal allocates nothing and a repeat signal is one byte read. *)
 let loop group ~name ?(k=0) items ~init f =
   outside group;
   let module H = Engine.Standing_readers in
@@ -383,12 +383,40 @@ let loop group ~name ?(k=0) items ~init f =
     | Some table -> table
     | None -> H.create (Array.length items) in
   let _, steps = Loop.prepare ~name ~k items ~init f in
-  let pending = ref Pending.empty and running = ref false in
+  let n = Array.length steps in
+  let heap = Array.make (max 1 n) 0 and size = ref 0 in
+  let queued = Bytes.make (max 1 n) '\000' in
+  let push i =
+    if Bytes.get queued i = '\000' then (
+      Bytes.set queued i '\001';
+      let j = ref !size in
+      incr size;
+      while !j > 0 && heap.((!j - 1) / 2) > i do
+        heap.(!j) <- heap.((!j - 1) / 2);
+        j := (!j - 1) / 2
+      done;
+      heap.(!j) <- i) in
+  let pop () =
+    let top = heap.(0) in
+    decr size;
+    let last = heap.(!size) in
+    let j = ref 0 and fin = ref false in
+    while not !fin do
+      let l = 2 * !j + 1 in
+      if l >= !size then fin := true
+      else (
+        let c = if l + 1 < !size && heap.(l + 1) < heap.(l) then l + 1 else l in
+        if heap.(c) < last then (heap.(!j) <- heap.(c); j := c) else fin := true)
+    done;
+    if !size > 0 then heap.(!j) <- last;
+    Bytes.set queued top '\000';
+    top in
+  let running = ref false in
   let first = ref true and current = ref (-1) and failed = ref false in
   let enqueue i () =
     if !running && i <= !current then
       failed := true;
-    if not !first then pending := Pending.add i !pending in
+    if not !first then push i in
   let run i =
     current := i;
     Engine.force steps.(i);
@@ -402,10 +430,8 @@ let loop group ~name ?(k=0) items ~init f =
         for i=0 to Array.length steps-1 do run i done;
         first := false)
       else
-        while not (Pending.is_empty !pending) do
-          let i = Pending.min_elt !pending in
-          pending := Pending.remove i !pending;
-          run i
+        while !size > 0 do
+          run (pop ())
         done;
       running := false
     with exn ->

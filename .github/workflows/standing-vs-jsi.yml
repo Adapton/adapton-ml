@@ -1,0 +1,36 @@
+name: Standing loop against JSI
+on:
+  workflow_dispatch:
+  push:
+    branches: ['experiment/standing-vs-jsi']
+    paths: ['src/**', 'tools/standing/**', 'tools/report030/**', '.github/workflows/standing-vs-jsi.yml']
+permissions:
+  contents: read
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.4.1"
+      - run: opam install -y dune incremental.v0.17.0 js_of_ocaml.6.4.1 mtime.2.2.0
+      - shell: bash
+        env:
+          STANDING_SEEDS: "17 42 73 101 211"
+        run: |
+          python3 -m venv /tmp/standing
+          /tmp/standing/bin/pip install playwright==1.55.0
+          google-chrome --version
+          git rev-parse HEAD | tee standing.log
+          opam exec -- /tmp/standing/bin/python -u tools/standing/run.py --scope | tee -a standing.log
+          python3 tools/standing/summary.py --scope < standing.log | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: standing-vs-jsi
+          path: standing.log
