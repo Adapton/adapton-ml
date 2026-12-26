@@ -1,6 +1,6 @@
 # Adapton Standing Demand
 
-This comparison reports ordinary Adapton, Adapton Standing Demand and Jane Street Incremental (JSI). Fresh and the ordinary fixed graph are diagnostic controls. The workflow posts session, opening and repair tables. Rebuild them with `python3 tools/standing/summary.py --scope < standing.log`.
+This comparison reports ordinary Adapton, Adapton Standing Demand and Jane Street Incremental (JSI). Fresh and the ordinary fixed graph are diagnostic controls. For the original checker tables, pipe the output of `python3 tools/standing/run.py --scope` to `python3 tools/standing/summary.py --scope`. The current workflow measures the separate fixed-graph repair experiment below.
 
 Experimental implementation of [standing demands](https://github.com/Adapton/adapton-consensus/pull/53).
 No change to the standard or the meaning of ordinary thunks.
@@ -45,9 +45,10 @@ outside reader even when an internal cutoff later preserves the result.
 
 A source has height zero. A map sits one level above its highest input.
 Only reachable jobs have parent links. During a batch the scheduler
-drains buckets from zero to the highest scheduled level, skipping empty
-buckets and deduplicating joins. This can scan many empty levels on deep
-chains. Each job runs at most once per settlement. Physical equality
+stores a mask per 16 heights. Setting a bucket's first job marks its bit.
+Drain the lowest set bit, then read that mask again. A parent can become
+ready in this word or a later word, never a completed one. Empty groups
+still cost a mask read each. Queued flags coalesce duplicate signals. Each job runs at most once per settlement. Physical equality
 stops propagation by default. A custom equality must preserve everything
 consumers can observe. Internal nodes have no individually named entries.
 History records the boundary, including clock puts and ordered reads.
@@ -58,6 +59,46 @@ perform dynamic forces inside maps or write inside imports. Keep feedback,
 including dependencies that leave a region and return, outside the region.
 Build another region after reset or a failed computation. Scratch execution
 of an existing region is unsupported. The API does not enforce purity.
+
+## Fixed graph repair experiment
+
+Use `opam exec -- python3 -u tools/standing/probe.py` in the workflow
+environment. The four schedules and checker are the same as the scope
+comparison. Each client uses the JSI environment chain. Cross the two
+queue policies with the two ways of observing the root.
+
+| Driver | Queue | Observer |
+| --- | --- | --- |
+| peer | JSI | JSI |
+| scan | dense | named export |
+| standing | indexed | named export |
+| direct | dense | terminal |
+| local | indexed | terminal |
+
+The benchmark reconstructs a dense queue in the driver for comparison.
+The indexed timing paths use the actual Standing module. Counter-instrumented
+copies run only in check mode. For each seed and runtime, check the entire
+result at opening and after every edit of the original 128-edit stream.
+Assert the same number of job executions and occupied heights in both queues.
+
+WORK rows give case, runtime, seed, first omitted zero-based slot, chunk count,
+enqueue attempts, insertions, jobs, cutoffs, dense height checks, empty checks,
+clock writes and reads, mask tests, occupied heights and JSI state counters
+(recomputed, changed, direct because of one child, direct because of minimum
+height, stabilizations). All counters exclude opening.
+
+PROBE rows contain JSON arrays of case, runtime, seed and a dictionary
+of five rotations per client. Each triple is microseconds for opening,
+first 128 repairs, then 1,024 more repairs from eight repeats on that graph.
+Take medians over rotations then over seeds. Sum intervals within a sample
+before aggregating session time. New pages and processes isolate samples.
+
+Use `Standing.observe_local group result` only for a terminal, input-only
+region. It rejects imports and seals the graph without a named export.
+Standing.set still queues edited sources. No clock writes or boundary
+forces are needed. Reading a live observer settles pending edits even
+before stabilization. Use Standing.thunk when an ordinary consumer must
+be able to force the result or when the region imports outside values.
 
 ## Experiment
 
@@ -98,7 +139,7 @@ and a measured JSI advantage before drawing conclusions about it.
 
 Run `python3 tools/standing/run.py --scope` in the workflow environment.
 Omit the flag to include reversal and both sorts and omit it from the
-summary command as well. The workflow focuses on scope.
+summary command as well. The separate probe runs just the matched graph.
 
 Standing.loop uses source order as the fixed rank of each chunk. It
 reuses Loop's construction of step thunks and destination cells. It

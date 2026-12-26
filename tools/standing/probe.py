@@ -63,11 +63,11 @@ let counters = [attempts; pushes; jobs; stops; scans; empty; writes; reads; prob
                           'Standing.observe_local group t')
             assert 'observe_local' in ad
         extra += 'module V'+name+' () = struct'+ad.replace('Standing.',backend+'.')+'\n'
-        extra += body.replace('let standing ()','let '+name+' ()').replace('Adapters.Scheduled ()','V'+name+' ()')
+        extra += body.replace('let standing ()','let probe_'+name+' ()').replace('Adapters.Scheduled ()','V'+name+' ()')
     code = code[:b]+extra+code[b:]
     code = code.replace(';"standing"]',';"standing";"scan";"direct";"local";"indexed";"counted"]')
     code = code.replace('let edit,ask,inspect=', '''let edit,ask,inspect=match ordinary with
- | "scan"->scan() | "local"->local() | "direct"->direct() | "indexed"->indexed() | "counted"->counted()
+ | "scan"->probe_scan() | "local"->probe_local() | "direct"->probe_direct() | "indexed"->probe_indexed() | "counted"->probe_counted()
  | _ -> ''')
     code = code.replace('  let line=edits.(max 0 (i-1)/2)', '''  if i=1 then Stdlib.List.iter (fun v -> v:=0) counters;
   let line=edits.((max 0 (i-1)/2) mod 64)''')
