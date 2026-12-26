@@ -22,4 +22,4 @@ module Hash_trie = Hash_trie
 module Loop = Loop
 module Reduction = Reduction
 include Engine
-module Eager = Eager
+module Standing = Standing

@@ -23,19 +23,19 @@ module Fixed () = struct
 end
 
 module Scheduled () = struct
-  let r = Eager.create ~clock:(Symbol.text "clock")
-  let group = Eager.group ()
+  let r = Standing.create ~clock:(Symbol.text "clock")
+  let group = Standing.group ()
   module Var = struct
-    let create v = Eager.input r v
-    let watch = Eager.watch
-    let set = Eager.set
+    let create v = Standing.input r v
+    let watch = Standing.watch
+    let set = Standing.set
   end
   let const v = Var.watch (Var.create v)
-  let map = Eager.map
-  let map2 = Eager.map2
-  let all = Eager.all
-  let structural t = Eager.set_equal t (fun a b -> compare a b = 0); t
-  let observe t = Eager.observe group (Eager.thunk ~name:(Symbol.text "result") t)
-  let stabilize () = Eager.stabilize group
-  module Observer = struct let value_exn = Eager.value end
+  let map = Standing.map
+  let map2 = Standing.map2
+  let all = Standing.all
+  let structural t = Standing.set_equal t (fun a b -> compare a b = 0); t
+  let observe t = Standing.observe group (Standing.thunk ~name:(Symbol.text "result") t)
+  let stabilize () = Standing.stabilize group
+  module Observer = struct let value_exn = Standing.value end
 end

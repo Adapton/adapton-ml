@@ -20,7 +20,7 @@ def controls(body):
         a = body.index('let cutoff_run node=')
         b = body.index('let source i', a)
         body = body[:a] + 'let cutoff_run node=if fraction=0 then I.structural node else node in ' + body[b:]
-    for name, backend in [('fixed', 'Fixed'), ('eager', 'Scheduled')]:
+    for name, backend in [('fixed', 'Fixed'), ('standing', 'Scheduled')]:
         yield f'let {name} =\n let module I = Adapters.{backend} () in\n' + body
 
 
@@ -33,9 +33,9 @@ def driver(case):
         body = code[a+len('let run peer ='):b]
         # Put the instantiation inside the function (after the timer starts).
         extra = '\n'.join(controls(body))
-        extra = extra.replace('let fixed =','let fixed peer =').replace('let eager =','let eager peer =')
+        extra = extra.replace('let fixed =','let fixed peer =').replace('let standing =','let standing peer =')
         pre = 'module Sorts = struct\n' + (d/'sorts.ml').read_text() + '\nend\n'
-        code = code[:b] + extra + code[b:].replace('|"fresh"', '|"fixed"->fixed true|"eager"->eager true|"fresh"')
+        code = code[:b] + extra + code[b:].replace('|"fresh"', '|"fixed"->fixed true|"standing"->standing true|"fresh"')
         return pre + code
     code = (src/'polished'/f'{case}.ml').read_text()
     rev = case == 'reversal'
@@ -45,19 +45,19 @@ def driver(case):
     body = code[a+len(start):b]
     extra = '\n'.join(controls(body))
     extra = extra.replace('let fixed =', 'let fixed '+('chunks' if rev else '()')+' =')
-    extra = extra.replace('let eager =', 'let eager '+('chunks' if rev else '()')+' =')
+    extra = extra.replace('let standing =', 'let standing '+('chunks' if rev else '()')+' =')
     code = code[:b] + extra + code[b:]
     code = code.replace('Sys.argv','args').replace('Sys.time()', 'now()')
     if rev:
-        code = code.replace('then peer else if inc', 'then peer else if args.(5)="fixed" then fixed else if args.(5)="eager" then eager else if inc')
+        code = code.replace('then peer else if inc', 'then peer else if args.(5)="fixed" then fixed else if args.(5)="standing" then standing else if inc')
         code = code[:code.index(' if mode="time" then (')] + """
  ignore rep;
  publish (String.concat " " (Array.to_list (Array.map (Printf.sprintf "%.0f") times)))
 """ + code[code.rindex('let () ='):]
         return code
-    code = code.replace(';"peer"]',';"peer";"fixed";"eager"]')
-    code = code.replace('then peer() else', 'then peer() else if args.(5)="fixed" then fixed() else if args.(5)="eager" then eager() else')
-    code = code.replace('| "peer"->peer()', '| "peer"->peer() | "fixed"->fixed() | "eager"->eager()')
+    code = code.replace(';"peer"]',';"peer";"fixed";"standing"]')
+    code = code.replace('then peer() else', 'then peer() else if args.(5)="fixed" then fixed() else if args.(5)="standing" then standing() else')
+    code = code.replace('| "peer"->peer()', '| "peer"->peer() | "fixed"->fixed() | "standing"->standing()')
     assert code.count('fixed()') == 1
     encode = 'x = x' if case=='single' else '(key,op) = key*3+op'
     return ('let samples = ref [||]\n' + code[:code.rindex(' )times;')]
@@ -92,7 +92,7 @@ def run(chrome, folder, case):
     exe = 'sort' if sort else case
     scope = case in ('scope','single')
     n = 100000 if sort else 50000
-    clients = ['fresh','fixed','eager'] + (['general','bespoke'] if scope else ['adapton']) + (['incremental','structural'] if sort else ['peer'])
+    clients = ['fresh','fixed','standing'] + (['general','bespoke'] if scope else ['adapton']) + (['incremental','structural'] if sort else ['peer'])
     for env in (['native'] if sort else ['native','chrome']):
         if env=='chrome':
             script=(folder/(env+case+'.bc.js')).read_text()

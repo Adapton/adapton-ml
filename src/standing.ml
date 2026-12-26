@@ -31,15 +31,15 @@ type 'a observer = {
 
 let check r =
   if r.engine != !Engine.e || r.broken || r.running then
-    invalid_arg "Eager: wrong engine, failed or reentrant region"
+    invalid_arg "Standing: wrong engine, failed or reentrant region"
 
 let editor r =
   check r;
-  if r.engine.stack <> [] then invalid_arg "Eager: editor operation inside a thunk"
+  if r.engine.stack <> [] then invalid_arg "Standing: editor operation inside a thunk"
 
 let create ~clock =
   let engine = !Engine.e in
-  if engine.stack <> [] then invalid_arg "Eager.create inside a thunk";
+  if engine.stack <> [] then invalid_arg "Standing.create inside a thunk";
   {engine; clock=Engine.cell clock 0; epoch=0; sealed=false; running=false;
    broken=false; buckets=[||]; high=(-1); sources=[]; count=0}
 
@@ -56,7 +56,7 @@ let evaluations r = r.count
 
 let make region children compute =
   editor region;
-  if region.sealed then invalid_arg "Eager: sealed region";
+  if region.sealed then invalid_arg "Standing: sealed region";
   let rank = Stdlib.List.fold_left (fun h j -> max h (j.rank+1)) 0 children in
   let job = {region; rank; children; parents=[]; active=false; queued=false;
              run=ignore} in
@@ -72,7 +72,7 @@ let make region children compute =
 let set_equal x equal =
   let r = x.job.region in
   editor r;
-  if r.sealed then invalid_arg "Eager.set_equal: sealed region";
+  if r.sealed then invalid_arg "Standing.set_equal: sealed region";
   x.equal <- equal
 
 let input r v =
@@ -98,15 +98,15 @@ let import r read =
 
 let map x ~f = make x.job.region [x.job] (fun () -> f (cached x))
 let map2 x y ~f =
-  if x.job.region != y.job.region then invalid_arg "Eager.map2: mixed regions";
+  if x.job.region != y.job.region then invalid_arg "Standing.map2: mixed regions";
   make x.job.region [x.job;y.job] (fun () -> f (cached x) (cached y))
 
 let all = function
-  | [] -> invalid_arg "Eager.all: empty"
+  | [] -> invalid_arg "Standing.all: empty"
   | x::_ as xs ->
       let r = x.job.region in
       let children = Stdlib.List.map (fun t ->
-        if t.job.region != r then invalid_arg "Eager.all: mixed regions"; t.job) xs in
+        if t.job.region != r then invalid_arg "Standing.all: mixed regions"; t.job) xs in
       make r children (fun () -> Stdlib.List.map cached xs)
 
 let settle r result =
@@ -133,7 +133,7 @@ let settle r result =
 let thunk ~name result =
   let r = result.job.region in
   editor r;
-  if r.sealed then invalid_arg "Eager: already exported";
+  if r.sealed then invalid_arg "Standing: already exported";
   r.sealed <- true;
   r.buckets <- Array.make (height result+1) [];
   let rec activate j =
@@ -151,7 +151,7 @@ let group () = { state = !Engine.e; roots=[] }
 
 let outside g =
   if g.state != !Engine.e || g.state.stack <> [] then
-    invalid_arg "Eager: observation requires the original editor"
+    invalid_arg "Standing: observation requires the original editor"
 
 let observe group root =
   outside group;
@@ -171,6 +171,6 @@ let stabilize group =
   Stdlib.List.iter (fun demand -> demand ()) (Stdlib.List.rev group.roots)
 
 let value obs =
-  if not obs.live then invalid_arg "Eager: released observer";
+  if not obs.live then invalid_arg "Standing: released observer";
   outside obs.group;
   Engine.force obs.root

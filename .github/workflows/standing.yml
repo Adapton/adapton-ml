@@ -1,8 +1,8 @@
-name: Eager region comparison
+name: Standing demand comparison
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['src/eager.*', 'tools/eager/**', '.github/workflows/eager.yml']
+    paths: ['src/standing.*', 'tools/standing/**', '.github/workflows/standing.yml']
 permissions:
   contents: read
 jobs:
@@ -18,12 +18,13 @@ jobs:
       - run: opam install -y dune incremental.v0.17.0 js_of_ocaml.6.4.1 mtime.2.2.0
       - shell: bash
         run: |
-          python3 -m venv /tmp/eager
-          /tmp/eager/bin/pip install playwright==1.55.0
+          python3 -m venv /tmp/standing
+          /tmp/standing/bin/pip install playwright==1.55.0
           google-chrome --version
-          opam exec -- /tmp/eager/bin/python -u tools/eager/run.py | tee eager.log
+          opam exec -- /tmp/standing/bin/python -u tools/standing/run.py | tee standing.log
+          python3 tools/standing/summary.py < standing.log | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: eager
-          path: eager.log
+          name: standing
+          path: standing.log
