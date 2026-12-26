@@ -10,6 +10,7 @@ type region = {
   mutable broken : bool;
   mutable buckets : job list array;
   mutable high : int;
+  mutable ready : int array;
   mutable sources : job list;
   mutable count : int;
 }
@@ -45,13 +46,25 @@ let create ~clock =
   let engine = !Engine.e in
   if engine.stack <> [] then invalid_arg "Standing.create inside a thunk";
   {engine; clock=Engine.cell clock 0; local=false; epoch=0; sealed=false; running=false;
-   broken=false; buckets=[||]; high=(-1); sources=[]; count=0}
+   broken=false; buckets=[||]; high=(-1); ready=[||]; sources=[]; count=0}
+
+(* One bit per height. Every parent has a strictly higher rank, so while
+   draining we never need to revisit a completed word. Use 16 bits per
+   word to keep every operation within the portable OCaml int range. *)
+let init_buckets r height =
+  r.buckets <- Array.make (height+1) [];
+  r.ready <- Array.make (1 + (height lsr 4)) 0
+
+let mark r rank =
+  let w = rank lsr 4 in
+  r.ready.(w) <- r.ready.(w) lor (1 lsl (rank land 15))
 
 let enqueue j =
   if j.active then j.dirty <- true;
   if j.active && j.selected && not j.queued then (
     let r = j.region in
     j.queued <- true;
+    if r.buckets.(j.rank) = [] then mark r j.rank;
     r.buckets.(j.rank) <- j :: r.buckets.(j.rank);
     r.high <- max j.rank r.high)
 
@@ -115,6 +128,29 @@ let all = function
         if t.job.region != r then invalid_arg "Standing.all: mixed regions"; t.job) xs in
       make r children (fun () -> Stdlib.List.map cached xs)
 
+let first_bit mask =
+  let a = if mask land 255 = 0 then 8 else 0 in
+  let b = if (mask lsr a) land 15 = 0 then a+4 else a in
+  let c = if (mask lsr b) land 3 = 0 then b+2 else b in
+  if (mask lsr c) land 1 = 0 then c+1 else c
+
+let run_job j =
+  j.queued <- false;
+  j.run ()
+
+let drain r =
+  let word = ref 0 in
+  while !word lsl 4 <= r.high do
+    let bits = r.ready.(!word) in
+    if bits = 0 then incr word else (
+      let i = (!word lsl 4) + first_bit bits in
+      r.ready.(!word) <- bits land (bits-1);
+      let jobs = r.buckets.(i) in
+      r.buckets.(i) <- [];
+      Stdlib.List.iter run_job jobs)
+  done;
+  r.high <- -1
+
 let settle r result =
   check r;
   r.running <- true;
@@ -123,14 +159,7 @@ let settle r result =
     (* Refresh every imported observation to rebuild this thunk's trace.
        Owned inputs are queued directly by set. *)
     Stdlib.List.iter enqueue r.sources;
-    let i = ref 0 in
-    while !i <= r.high do
-      let jobs = r.buckets.(!i) in
-      r.buckets.(!i) <- [];
-      Stdlib.List.iter (fun j -> j.queued <- false; j.run ()) jobs;
-      incr i
-    done;
-    r.high <- -1;
+    drain r;
     r.running <- false;
     cached result
   with exn ->
@@ -141,7 +170,7 @@ let seal result =
   editor r;
   if r.sealed then invalid_arg "Standing: already exported";
   r.sealed <- true;
-  r.buckets <- Array.make (height result+1) [];
+  init_buckets r (height result);
   let rec activate j =
     if not j.active then (
       j.active <- true;
@@ -165,7 +194,7 @@ let pair ~left ~right a b =
   if b.job.region != r || r.sealed || Symbol.equal left right then
     invalid_arg "Standing.pair: mixed regions, sealed region or duplicate name";
   r.sealed <- true;
-  r.buckets <- Array.make (1 + max (height a) (height b)) [];
+  init_buckets r (max (height a) (height b));
   let rec wire j =
     if not j.active then (
       j.active <- true;

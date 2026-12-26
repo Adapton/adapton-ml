@@ -6,7 +6,7 @@ from statistics import median
 from playwright.sync_api import sync_playwright
 import run
 
-clients = ['peer','standing','skip','local','both']
+clients = ['peer','scan','standing','direct','local']
 cases = [('scope100',100000,8),('reach',100000,8),('scope',50000,8),('single',50000,1)]
 seeds = [17,42,73]
 
@@ -14,7 +14,26 @@ seeds = [17,42,73]
 def generate(case):
     code = run.driver(case)
     impl = (run.root/'src/standing.ml').read_text().split('module Pending')[0]
-    # Compile the trial in the driver, without extending the public API.
+    indexed = (impl.replace('let bits = r.ready.', 'incr probes; let bits = r.ready.')
+               .replace('let i = (!word', 'incr occupied; let i = (!word')
+               .replace('region.count <-', 'incr jobs; region.count <-'))
+    # Rebuild the old dense scheduler for a matched control in the same binary.
+    # Neither timing path executes the counter-instrumented version.
+    impl = impl.replace('    if r.buckets.(j.rank) = [] then mark r j.rank;\n', '')
+    impl = impl.replace('  r.ready <- Array.make (1 + (height lsr 4)) 0','  r.ready <- [||]')
+    a,b = impl.index('let drain r ='),impl.index('let settle r result =')
+    impl = impl[:a]+'''let drain r =
+  let i = ref 0 in
+  while !i <= r.high do
+    let jobs = r.buckets.(!i) in
+    r.buckets.(!i) <- [];
+    Stdlib.List.iter run_job jobs;
+    incr i
+  done;
+  r.high <- -1
+
+''' + impl[b:]
+    assert 'then mark r j.rank' not in impl and 'incr probes' in indexed
     def wrap(name,body):
         return 'module '+name+' = struct\nmodule Engine = Adapton\n'+body+'\nend\n'
     counted = (impl.replace('let enqueue j =','let enqueue j = incr attempts;')
@@ -25,39 +44,19 @@ def generate(case):
                .replace('r.buckets.(!i) <- [];','if jobs=[] then incr empty; r.buckets.(!i) <- [];')
                .replace('Engine.put r.clock r.epoch','(incr writes; Engine.put r.clock r.epoch)')
                .replace('ignore (Engine.get r.clock)','(incr reads; ignore (Engine.get r.clock))'))
-    skip = (impl.replace('mutable high : int;', 'mutable high : int; mutable bits : int array;')
-            .replace('high=(-1);','high=(-1); bits=[||];')
-            .replace('let rec activate j =','r.bits <- Array.make ((Array.length r.buckets+29)/30) 0; let rec activate j =')
-            .replace('let rec wire j =','r.bits <- Array.make ((Array.length r.buckets+29)/30) 0; let rec wire j =')
-            .replace('j.queued <- true;', '''j.queued <- true;
-    let w = j.rank / 30 in
-    r.bits.(w) <- r.bits.(w) lor (1 lsl (j.rank mod 30));'''))
-    a,b = skip.index('    let i = ref 0 in'),skip.index('    r.high <- -1;')
-    skip = skip[:a]+'''    let w = ref 0 in
-    while !w * 30 <= r.high do
-      let mask = r.bits.(!w) in
-      if mask=0 then incr w else (
-        let low = mask land (-mask) in
-        let rec index n x = if x=1 then n else index (n+1) (x lsr 1) in
-        let i = !w * 30 + index 0 low in
-        r.bits.(!w) <- mask lxor low;
-        let jobs = r.buckets.(i) in
-        r.buckets.(i) <- [];
-        Stdlib.List.iter (fun j -> j.queued <- false; j.run ()) jobs)
-    done;
-''' + skip[b:]
     extra = '''
 let attempts, pushes, jobs, stops, scans, empty, writes, reads =
   ref 0,ref 0,ref 0,ref 0,ref 0,ref 0,ref 0,ref 0
-let counters = [attempts; pushes; jobs; stops; scans; empty; writes; reads]
-''' + wrap('Measured',counted) + wrap('Skip',skip)
+let probes, occupied = ref 0, ref 0
+let counters = [attempts; pushes; jobs; stops; scans; empty; writes; reads; probes; occupied]
+''' + wrap('Measured',counted) + wrap('Dense',impl) + wrap('Indexed',indexed)
     adapter = (run.here/'adapters.ml').read_text().split('module Scheduled () = struct')[1]
     a=code.index('let standing () =')
     b=code.index('let ()=',a)
     body=code[a:b]
     assert 'Adapters.Scheduled ()' in body
-    for name,backend,local in [('local','Standing',True),('skip','Skip',False),
-                               ('both','Skip',True),('counted','Measured',False)]:
+    for name,backend,local in [('local','Standing',True),('scan','Dense',False),
+                               ('direct','Dense',True),('indexed','Indexed',False),('counted','Measured',False)]:
         ad=adapter
         if local:
             ad=ad.replace('Standing.observe group (Standing.thunk ~name:(Symbol.text "result") t)',
@@ -66,9 +65,9 @@ let counters = [attempts; pushes; jobs; stops; scans; empty; writes; reads]
         extra += 'module V'+name+' () = struct'+ad.replace('Standing.',backend+'.')+'\n'
         extra += body.replace('let standing ()','let '+name+' ()').replace('Adapters.Scheduled ()','V'+name+' ()')
     code = code[:b]+extra+code[b:]
-    code = code.replace(';"standing"]',';"standing";"skip";"both";"local";"counted"]')
+    code = code.replace(';"standing"]',';"standing";"scan";"direct";"local";"indexed";"counted"]')
     code = code.replace('let edit,ask,inspect=', '''let edit,ask,inspect=match ordinary with
- | "skip"->skip() | "local"->local() | "both"->both() | "counted"->counted()
+ | "scan"->scan() | "local"->local() | "direct"->direct() | "indexed"->indexed() | "counted"->counted()
  | _ -> ''')
     code = code.replace('  let line=edits.(max 0 (i-1)/2)', '''  if i=1 then Stdlib.List.iter (fun v -> v:=0) counters;
   let line=edits.((max 0 (i-1)/2) mod 64)''')
@@ -76,6 +75,17 @@ let counters = [attempts; pushes; jobs; stops; scans; empty; writes; reads]
     code = code.replace('Array.make(2*Array.length edits+1)0.', 'Array.make (if mode="check" then 129 else 1153) 0.')
     code = code.replace('ints (Array.of_list !calls)', 'ints (Array.of_list (Stdlib.List.map (!) counters))')
     assert '1153' in code and 'mod 64' in code
+    code=code.replace('let counters =', '''let peer_counts () =
+  let open I.State in
+  [num_nodes_recomputed t; num_nodes_changed t;
+   num_nodes_recomputed_directly_because_one_child t;
+   num_nodes_recomputed_directly_because_min_height t; num_stabilizes t]
+let opening = ref []
+let counters =''')
+    code=code.replace('  if i=1 then Stdlib.List.iter (fun v -> v:=0) counters;',
+                      '  if i=1 && mode="check" then (opening:=peer_counts (); Stdlib.List.iter (fun v -> v:=0) counters);')
+    code=code.replace('ints (Array.of_list (Stdlib.List.map (!) counters))',
+                      'ints (Array.of_list (if ordinary="peer" then Stdlib.List.map2 (-) (peer_counts ()) !opening else Stdlib.List.map (!) counters))')
     return code
 
 
@@ -104,9 +114,14 @@ def main():
                             return result
                         finally:
                             page.close()
-                    for k in clients+['counted']:
+                    for k in clients+['indexed','counted']:
                         sig,stats=sample(k,'check').split('#')
                         assert reference.setdefault(seed,sig)==sig
+                        if k=='indexed':
+                            bitmap=list(map(int,stats.split(',')))
+                        if k=='peer':
+                            peer=list(map(int,stats.split(',')))
+                            assert peer[-1]==128
                     program,cuts,edits=[list(map(int,x.split(','))) for x in sig.split(';')]
                     if case=='reach':
                         first=set(cuts)
@@ -123,8 +138,9 @@ def main():
                                 candidates[last[key]]+=1
                         assert edits==sorted(candidates,key=lambda j:(-candidates[j],j))[:64]
                     counters=list(map(int,stats.split(',')))
-                    assert counters[1]==counters[2] and counters[-2:]==[128,128]
-                    print('WORK',case,runtime,seed,edits[0],len(cuts),*counters,flush=True)
+                    assert counters[1]==counters[2] and counters[6:8]==[128,128]
+                    assert bitmap[2]==counters[2] and bitmap[-1]==counters[4]-counters[5] > 0
+                    print('WORK',case,runtime,seed,edits[0],len(cuts),*counters[:8],*bitmap[-2:],*peer,flush=True)
                     results={k:[] for k in clients}
                     for i in range(5):
                         for k in clients[i:]+clients[:i]:

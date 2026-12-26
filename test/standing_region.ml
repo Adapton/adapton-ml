@@ -159,3 +159,23 @@ let () =
   let z = S.import imports (fun () -> 42) in
   rejects (fun () -> S.observe_local g z);
   assert (force (S.thunk ~name:(n "still-open") z)=42)
+
+let () =
+  (* Cross word boundaries, add work back into the current word, and
+     reach a high join both directly and through a longer dirty path. *)
+  Stdlib.List.iter (fun depth ->
+    reset ();
+    let r = S.create ~clock:(n "levels") in
+    let x = S.input r 0 and y = S.input r 0 in
+    let rec chain i node =
+      if i=0 then node else chain (i-1) (S.map node ~f:succ) in
+    let z = S.map2 (chain depth (S.watch x)) (S.watch y) ~f:( + ) in
+    let output = S.thunk ~name:(n "sum") z in
+    assert (force output=depth);
+    let before = S.evaluations r in
+    S.set y 3;
+    assert (force output=depth+3 && S.evaluations r=before+2);
+    S.set x 1; S.set y 6;
+    assert (force output=depth+7 && S.evaluations r=before+depth+5);
+    S.set y 9; assert (force output=depth+10)
+  ) [0;1;14;15;16;17;30;31;32;63;64;255;600]
