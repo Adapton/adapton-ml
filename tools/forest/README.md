@@ -17,14 +17,14 @@ With Playwright installed in the Python environment and google-chrome on PATH, r
 
 ```sh
 for n in 10000 50000 100000 1000000; do
-  for workload in tree linked sites segments; do
+  for workload in root tree linked sites segments; do
     opam exec -- python3 -u tools/forest/run.py "$n" "$workload"
   done
 done
 ```
 
 Each invocation builds both binaries and writes JSONL traces to the working
-directory. The default workflow runs tree. The other schedules can be
+directory. The default workflow runs root. The other schedules can be
 repeated with the same command. Use an empty working directory for each
 run if retaining previous traces and the small history export.
 
@@ -77,3 +77,18 @@ Incremental split client builds the same tree, updates only changed
 leaves and stabilizes. Both compute short paths inside a leaf, so this
 is a second solution to the same demand, not a test of individual binds.
 The TREE records use the FOREST schema with level in the width field.
+
+## Constant-time submission
+
+Run the root schedule with the same size argument. It uses linked edits,
+K3 and the original scan, tree, split and patch controls. Deferred and
+Indexed both submit one immutable command containing an epoch, the last
+snapshot handle and at most two replacement slots. The epoch changes on
+every edit, including undo. Demand one stable root before the next edit.
+The driver retains the snapshot returned alongside the requested sum.
+All path copying happens inside the demand and counts toward elapsed time.
+Deferred copies affected leaf arrays. Indexed keeps per-leaf replacements
+in a persistent map and adjusts that leaf's sum. Restoration drops a map
+entry when the original path returns. Both use memoized subtree sums.
+These are specialized clients for explicit slot edits and an additive
+answer. They do not expose per-site dependency reversals to the engine.

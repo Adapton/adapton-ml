@@ -53,17 +53,19 @@ def run(chrome,n):
     js = path.read_text()
     methods = ['fresh','cached','adapton','global','partition','delta','layers','staged']
     pattern = sys.argv[2] if len(sys.argv)>2 else 'segments'
-    if pattern not in ('segments','sites','linked','tree'):
+    if pattern not in ('segments','sites','linked','tree','root'):
         raise ValueError(pattern)
     unit = pattern!='segments'
     if unit:
         methods=['scan','plain','named','whole','local','patch','unroll','cut']
     if pattern=='linked':
         methods.append('fused')
-    tree = pattern=='tree'
+    tree = pattern in ('tree','root')
     k=1
     if tree:
         methods=['scan','tree','split']
+    if pattern=='root':
+        methods=['scan','deferred','indexed','tree','split','patch']
     dual='direct' if unit else 'dual'
     seeds = [17,42,73]
 
@@ -92,11 +94,11 @@ def run(chrome,n):
         return json.loads(raw)
 
     if n==10000:
-        h=sample('native','tree' if tree else 'named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
-        assert h==sample('chrome','tree' if tree else 'named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
+        h=sample('native','deferred' if pattern=='root' else 'tree' if tree else 'named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
+        assert h==sample('chrome','deferred' if pattern=='root' else 'tree' if tree else 'named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
         Path('forest-history.json').write_text(json.dumps(h))
         print('HISTORY matched')
-    for level in ([1,3,5] if tree else [0] if unit else [1,256] if n==10000 else [256,4096]):
+    for level in ([3] if pattern=="root" else [1,3,5] if tree else [0] if unit else [1,256] if n==10000 else [256,4096]):
         width,k=(0,level) if tree else (level,1)
         times,heaps,work={},{},{}
         with open(f'forest-{pattern}-{n}-{level}.jsonl','w') as f:
@@ -111,7 +113,7 @@ def run(chrome,n):
                             print('DUAL',env,n,width,seed,result if isinstance(result,str) else 'ok')
                             continue
                         a,w,lens=result
-                        if tree and m!='scan':
+                        if tree and m not in ('scan','patch'):
                             assert sum(lens)==n//4
                             record('sizes',seed,m,env,lens)
                             if seed==17 and m=='tree' and env=='native':
@@ -125,7 +127,7 @@ def run(chrome,n):
                         record('check',seed,m,env,a,w,h)
                 print('CHECK',n,width,seed)
                 for rep in range(3):
-                    i=rep if tree else 3*rep
+                    i=2*rep if pattern=='root' else rep if tree else 3*rep
                     for m in methods[i:]+methods[:i]:
                         for env in ['native','chrome']:
                             a=sample(env,m,'time',n,width,seed)

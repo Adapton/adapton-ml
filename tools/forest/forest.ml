@@ -5,7 +5,7 @@ module I = Incremental.Make ()
 module M = Stdlib.Map.Make(Int)
 let int i = int_of_string args.(i)
 let mode,client,n,width,seed,steps = args.(1),args.(2),int 3,int 4,int 5,int 6
-let linked = Array.length args>7 && (args.(7)="linked" || args.(7)="tree")
+let linked = Array.length args>7 && (args.(7)="linked" || args.(7)="tree" || args.(7)="root")
 let paths = max 2 (n / (4*max 1 width))
 let segments = 4*paths
 let lo i = i*(n/segments) + min i (n mod segments)
@@ -248,6 +248,7 @@ let sizes = ref []
 type forest =
   | Leaf of int * int * int array array
   | Fork of int * int * forest * forest
+  | Scores of int * int * int array array * int array M.t * int
 
 let blocks k =
   let starts = ref [paths] in
@@ -259,13 +260,24 @@ let blocks k =
   let lengths = Array.init count (fun i -> cuts.(i+1)-cuts.(i)) in
   if mode="check" then sizes := Array.to_list lengths;
   let rec build i j =
-    if j=i+1 then Leaf (0,cuts.(i),Array.sub initial cuts.(i) lengths.(i))
+    if j=i+1 then (
+      let a = Array.sub initial cuts.(i) lengths.(i) in
+      if client="indexed" then Scores (0,cuts.(i),a,M.empty,all score a)
+      else Leaf (0,cuts.(i),a))
     else let m=(i+j)/2 in
       Fork (0,cuts.(m),build i m,build m j) in
   build 0 count
 let rec replace version tree changes =
   match changes,tree with
   | [],_ -> tree
+  | _,Scores (_,lo,a,patches,total) ->
+      let apply_one (map,t) (s,next) =
+        let prev = match M.find_opt s map with
+          | Some v -> v | None -> a.(s-lo) in
+        let map = if next=a.(s-lo) then M.remove s map else M.add s next map in
+        map,plus t (score next-score prev) in
+      let patches,v = Stdlib.List.fold_left apply_one (patches,total) changes in
+      Scores (version,lo,a,patches,v)
   | _,Leaf (_,lo,a) ->
       let b = Array.copy a in
       Stdlib.List.iter (fun (s,v) -> b.(s-lo) <- v) changes;
@@ -284,15 +296,40 @@ let tree_client k =
   | "tree" ->
       let input = cell (Symbol.text "paths") start in
       let rec visit (id,t) = match t with
+        | Scores _ -> assert false
         | Leaf (_,_,a) -> all score a
         | Fork (_,_,a,b) ->
             let l = memo (Symbol.nat (id*2)) visit (id*2,a) in
             plus l (memo (Symbol.nat (id*2+1)) visit (id*2+1,b)) in
       let root = thunk (Symbol.text "sum") (fun () -> visit (1,get input)) () in
       edit (put input),(fun () -> force root)
+  | "deferred" | "indexed" ->
+      (* One command per demand. The returned snapshot is the base of
+         the next command. No graph traversal on the submission path. *)
+      let cmd = cell (Symbol.text "edit") (0,start,[]) in
+      let rec visit (id,t) = match t with
+        | Leaf (_,_,a) -> all score a
+        | Scores (_,_,_,_,v) -> v
+        | Fork (_,_,a,b) ->
+            let l = memo (Symbol.nat (id*2)) visit (id*2,a) in
+            plus l (memo (Symbol.nat (id*2+1)) visit (id*2+1,b)) in
+      let root = thunk (Symbol.text "answer") (fun () ->
+        let epoch,base,changes = get cmd in
+        let next = replace epoch base changes in
+        next,visit (1,next)) () in
+      let submitted = ref false in
+      let submit changes =
+        if !submitted then invalid_arg "demand before the next edit";
+        submitted := true; incr version;
+        put cmd (!version,!current,changes) in
+      let demand () =
+        let next,v = force root in
+        current := next; submitted := false; v in
+      submit,demand
   | "split" ->
       (* Prewire a map per leaf. Descend only changed spines. *)
       let rec build = function
+        | Scores _ -> assert false
         | Leaf (_,_,a) ->
             let v = I.Var.create a in
             I.map (I.Var.watch v) ~f:(all score),
@@ -302,7 +339,7 @@ let tree_client k =
             let send = function
               | Fork (_,_,x,y) ->
                   let changed = function
-                    | Leaf (t,_,_) | Fork (t,_,_,_) -> t= !version in
+                    | Leaf (t,_,_) | Scores (t,_,_,_,_) | Fork (t,_,_,_) -> t= !version in
                   if changed x then left x;
                   if changed y then right y
               | _ -> assert false in
@@ -311,7 +348,7 @@ let tree_client k =
   | _ -> invalid_arg client
 
 let create () =
-  if client="tree" || client="split" then tree_client (int 8) else
+  if client="tree" || client="split" || client="deferred" || client="indexed" then tree_client (int 8) else
   if width=0 then unit_client () else
   if client="fresh" then fresh () else
   let sums = summaries () in
