@@ -62,7 +62,7 @@ of an existing region is unsupported. The API does not enforce purity.
 
 ## Fixed graph repair experiment
 
-Use `opam exec -- python3 -u tools/standing/probe.py` in the workflow
+For the queue comparison check out 58d4d2d. Use `opam exec -- python3 -u tools/standing/probe.py` in the workflow
 environment. The four schedules and checker are the same as the scope
 comparison. Each client uses the JSI environment chain. Cross the two
 queue policies with the two ways of observing the root.
@@ -99,6 +99,24 @@ Standing.set still queues edited sources. No clock writes or boundary
 forces are needed. Reading a live observer settles pending edits even
 before stabilization. Use Standing.thunk when an ordinary consumer must
 be able to force the result or when the region imports outside values.
+
+## A direct observer with an ordinary named export
+
+On the subsequent revision, run the same probe command. The measured
+clients are peer, standing, local, deferred and periodic. The last two
+replace scan and direct. The dense counter runs are still check-only.
+
+Standing.observe_export returns a named thunk and a direct observer of
+one input-only region. The direct observer drains pending work, as in
+Local. The first ordinary force also reads a clock. The next input edit
+signals it once. Further edits continue updating the local queue without
+writing that clock again until the ordinary export runs and reads it again.
+A released observer does not prevent an ordinary force.
+
+Deferred registers the ordinary export without forcing it. Periodic uses
+the same direct observation and also forces the ordinary export at opening
+and every 16 edits. It reports the ordinary answer on those demands.
+Neither supports imports. Use Standing.thunk for general mixed graphs.
 
 ## Experiment
 

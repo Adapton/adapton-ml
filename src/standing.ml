@@ -1,9 +1,11 @@
 (* A region has a fixed set of exports. Static heights avoid dynamic cycle
    checks. The ordinary thunk owns the ordered trace of boundary reads. *)
+type boundary = Export | Local | Listening
+
 type region = {
   engine : Engine.engine;
   clock : int Engine.cell;
-  mutable local : bool;
+  mutable boundary : boundary;
   mutable epoch : int;
   mutable sealed : bool;
   mutable running : bool;
@@ -45,7 +47,7 @@ let editor r =
 let create ~clock =
   let engine = !Engine.e in
   if engine.stack <> [] then invalid_arg "Standing.create inside a thunk";
-  {engine; clock=Engine.cell clock 0; local=false; epoch=0; sealed=false; running=false;
+  {engine; clock=Engine.cell clock 0; boundary=Export; epoch=0; sealed=false; running=false;
    broken=false; buckets=[||]; high=(-1); ready=[||]; sources=[]; count=0}
 
 (* One bit per height. Every parent has a strictly higher rank, so while
@@ -108,7 +110,9 @@ let set x v =
     if j.active then (
       enqueue j;
       r.epoch <- r.epoch + 1;
-      if not r.local then Engine.put r.clock r.epoch))
+      if r.boundary <> Local then (
+        Engine.put r.clock r.epoch;
+        if r.boundary = Listening then r.boundary <- Local)))
 
 let import r read =
   let t = make r [] read in
@@ -155,7 +159,7 @@ let settle r result =
   check r;
   r.running <- true;
   try
-    if not r.local then ignore (Engine.get r.clock);
+    if r.boundary <> Local then ignore (Engine.get r.clock);
     (* Refresh every imported observation to rebuild this thunk's trace.
        Owned inputs are queued directly by set. *)
     Stdlib.List.iter enqueue r.sources;
@@ -245,11 +249,22 @@ let observe_local group result =
   let r = result.job.region in
   if r.sources <> [] then invalid_arg "Standing.observe_local: imported source";
   seal result;
-  r.local <- true;
+  r.boundary <- Local;
   let read () =
     check r;
     if r.high < 0 then cached result else settle r result in
   register group read ignore
+
+(* The named export is a second demand path. Its ordinary clock read
+   arms one notification. Once signaled it cannot need another until
+   its next evaluation, even if the editor settles the queue first. *)
+let observe_export group ~name result =
+  let observer = observe_local group result in
+  let r = result.job.region in
+  let root = Engine.thunk name (fun () ->
+    r.boundary <- Listening;
+    settle r result) () in
+  root, observer
 
 let observe group root = register group (fun () -> Engine.force root) ignore
 

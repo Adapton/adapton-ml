@@ -6,7 +6,7 @@ from statistics import median
 from playwright.sync_api import sync_playwright
 import run
 
-clients = ['peer','scan','standing','direct','local']
+clients = ['peer','standing','local','deferred','periodic']
 cases = [('scope100',100000,8),('reach',100000,8),('scope',50000,8),('single',50000,1)]
 seeds = [17,42,73]
 
@@ -55,19 +55,32 @@ let counters = [attempts; pushes; jobs; stops; scans; empty; writes; reads; prob
     b=code.index('let ()=',a)
     body=code[a:b]
     assert 'Adapters.Scheduled ()' in body
-    for name,backend,local in [('local','Standing',True),('scan','Dense',False),
+    for name,backend,local in [('local','Standing',True),('deferred','Standing',False),('periodic','Standing',False),('scan','Dense',False),
                                ('direct','Dense',True),('indexed','Indexed',False),('counted','Measured',False)]:
         ad=adapter
         if local:
             ad=ad.replace('Standing.observe group (Standing.thunk ~name:(Symbol.text "result") t)',
                           'Standing.observe_local group t')
             assert 'observe_local' in ad
+        if name in ('deferred','periodic'):
+            frequency = 'true' if name=='periodic' else 'false'
+            ad=ad[:ad.index('  let observe t =')]+f'''
+  let demand = ref (-1)
+  let observe t = Standing.observe_export group ~name:(Symbol.text "result") t
+  let stabilize () = incr demand; Standing.stabilize group
+  module Observer = struct
+    let value_exn (root,o) =
+      let v = Standing.value o in
+      if {frequency} && !demand mod 16 = 0 then force root else v
+  end
+end
+'''
         extra += 'module V'+name+' () = struct'+ad.replace('Standing.',backend+'.')+'\n'
         extra += body.replace('let standing ()','let probe_'+name+' ()').replace('Adapters.Scheduled ()','V'+name+' ()')
     code = code[:b]+extra+code[b:]
-    code = code.replace(';"standing"]',';"standing";"scan";"direct";"local";"indexed";"counted"]')
+    code = code.replace(';"standing"]',';"standing";"deferred";"periodic";"scan";"direct";"local";"indexed";"counted"]')
     code = code.replace('let edit,ask,inspect=', '''let edit,ask,inspect=match ordinary with
- | "scan"->probe_scan() | "local"->probe_local() | "direct"->probe_direct() | "indexed"->probe_indexed() | "counted"->probe_counted()
+ | "deferred"->probe_deferred() | "periodic"->probe_periodic()\n | "scan"->probe_scan() | "local"->probe_local() | "direct"->probe_direct() | "indexed"->probe_indexed() | "counted"->probe_counted()
  | _ -> ''')
     code = code.replace('  let line=edits.(max 0 (i-1)/2)', '''  if i=1 then Stdlib.List.iter (fun v -> v:=0) counters;
   let line=edits.((max 0 (i-1)/2) mod 64)''')
@@ -142,7 +155,7 @@ def main():
                     assert bitmap[2]==counters[2] and bitmap[-1]==counters[4]-counters[5] > 0
                     print('WORK',case,runtime,seed,edits[0],len(cuts),*counters[:8],*bitmap[-2:],*peer,flush=True)
                     results={k:[] for k in clients}
-                    for i in range(5):
+                    for i in range(len(clients)):
                         for k in clients[i:]+clients[:i]:
                             ts=list(map(int,sample(k,'time').split()))
                             assert len(ts)==1153 and ts==sorted(ts) and ts[0]>0

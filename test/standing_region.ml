@@ -179,3 +179,22 @@ let () =
     assert (force output=depth+7 && S.evaluations r=before+depth+5);
     S.set y 9; assert (force output=depth+10)
   ) [0;1;14;15;16;17;30;31;32;63;64;255;600]
+
+let () =
+  reset ();
+  let r = S.create ~clock:(n "deferred") and g = S.group () in
+  let input = S.input r 1 in
+  let t = S.map (S.watch input) ~f:(fun x -> x * 2) in
+  let root,o = S.observe_export g ~name:(n "exported") t in
+  let user = thunk (n "outer") (fun () -> 1 + force root) () in
+  S.set input 2; S.stabilize g;
+  assert (S.value o=4 && force user=5 && S.evaluations r=4);
+  S.set input 3; S.stabilize g;
+  S.set input 4; S.stabilize g;
+  assert (force user=9 && S.evaluations r=8);
+  S.set input 5;
+  assert (force user=11 && S.value o=10 && S.evaluations r=10);
+  S.set input 6; S.set input 5; S.stabilize g;
+  assert (force user=11);
+  S.release o; S.set input 7;
+  assert (force user=15)

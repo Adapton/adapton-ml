@@ -41,6 +41,12 @@ val observe : group -> 'a Engine.thunk -> 'a observer
     No imports or ordinary thunk export. [value] settles pending edits
     even before stabilization. Release ends automatic refresh. *)
 val observe_local : group -> 'a t -> 'a observer
+
+(** Observe an input-only region directly and also provide an ordinary
+    named thunk. Its first force installs a clock dependency. The next
+    input change signals it once, until it is forced again. The thunk
+    remains usable after release. Reserve a unique export name. *)
+val observe_export : group -> name:Symbol.t -> 'a t -> 'a Engine.thunk * 'a observer
 val release : 'a observer -> unit
 
 (** End a batch by forcing live roots in registration order. A regular
