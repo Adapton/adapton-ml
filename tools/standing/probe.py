@@ -6,7 +6,7 @@ from statistics import median
 from playwright.sync_api import sync_playwright
 import run
 
-clients = ['peer','prior','standing','previous','deferred']
+clients = ['peer','prior','forked','standing','previous','shared','deferred']
 cases = [('scope100',100000,8),('reach',100000,8),('scope',50000,8),('single',50000,1)]
 seeds = [17,42,73]
 
@@ -14,6 +14,20 @@ seeds = [17,42,73]
 def generate(case):
     code = run.driver(case)
     impl = (run.root/'src/standing.ml').read_text().split('module Pending')[0]
+    reusable = impl
+    # Rebuild the list representation for both dispatch controls.
+    impl = (impl.replace('buckets : job option array','buckets : job list array')
+            .replace('Array.make (height+1) None;','Array.make (height+1) [];')
+            .replace('let rec job = {region; entry=Some job; next=None;', 'let job = {region;')
+            .replace('if rest <> None then -1','if rest <> [] then -1')
+            .replace('r.buckets.(i) <- None;', 'r.buckets.(i) <- [];'))
+    impl = impl[:impl.index('  (* A job belongs')] + impl[impl.index('  mutable run :'):]
+    impl = impl[:impl.index('    j.next <- r.buckets')] + '''    if r.buckets.(j.rank) = [] then mark r j.rank;
+    r.buckets.(j.rank) <- j :: r.buckets.(j.rank);
+''' + impl[impl.index('    r.high <- max'):]
+    impl = impl[:impl.index('  | None -> ()',impl.index('let rec run_bucket'))] + '''  | [] -> ()
+  | j :: rest ->
+''' + impl[impl.index('      j.queued <- false;'):]
     # Restore the previous sole-consumer rule and original edge wiring.
     a,b=impl.index('(* At a fork'),impl.index('let rec propagate limit')
     baseline=impl[:a]+'''(* The only consumer can bypass the queue if it has no other input
@@ -46,24 +60,25 @@ let pushes, jobs, stops, unary, alone, frontier =
   ref 0,ref 0,ref 0,ref 0,ref 0,ref 0
 let fork = ref 0
 let counters = [pushes; jobs; stops; unary; alone; frontier; fork]
-''' + wrap('Before',baseline) + wrap('Measured',count(impl)) + wrap('Previous',count(baseline))
+''' + wrap('Before',baseline) + wrap('Forked',impl) + wrap('Measured',count(reusable)) + wrap('Previous',count(impl))
     adapter = (run.here/'adapters.ml').read_text().split('module Scheduled () = struct')[1]
     a=code.index('let standing () =')
     b=code.index('let ()=',a)
     body=code[a:b]
     assert 'Adapters.Scheduled ()' in body
-    for name,backend in [('prior','Before'),('previous','Before'),('deferred','Standing'),
+    for name,backend in [('forked','Forked'),('shared','Forked'),('prior','Before'),('previous','Before'),('deferred','Standing'),
                          ('indexed','Previous'),('counted','Measured')]:
         ad=adapter
-        if name in ('deferred','previous'):
+        if name in ('deferred','previous','shared'):
             ad=ad.replace('Standing.observe group (Standing.thunk ~name:(Symbol.text "result") t)',
                           'snd (Standing.observe_export group ~name:(Symbol.text "result") t)')
             assert 'observe_export' in ad
         extra += 'module V'+name+' () = struct'+ad.replace('Standing.',backend+'.')+'\n'
         extra += body.replace('let standing ()','let probe_'+name+' ()').replace('Adapters.Scheduled ()','V'+name+' ()')
     code = code[:b]+extra+code[b:]
-    code = code.replace(';"standing"]',';"standing";"deferred";"prior";"previous";"indexed";"counted"]')
+    code = code.replace(';"standing"]',';"standing";"forked";"shared";"deferred";"prior";"previous";"indexed";"counted"]')
     code = code.replace('let edit,ask,inspect=', '''let edit,ask,inspect=match ordinary with
+ | "forked"->probe_forked() | "shared"->probe_shared()
  | "deferred"->probe_deferred() | "prior"->probe_prior() | "previous"->probe_previous()
  | "indexed"->probe_indexed() | "counted"->probe_counted()
  | _ -> ''')
@@ -84,10 +99,17 @@ let counters =''')
                       '  if i=1 && mode="check" then (opening:=peer_counts (); Stdlib.List.iter (fun v -> v:=0) counters);')
     code=code.replace('ints (Array.of_list (Stdlib.List.map (!) counters))',
                       'ints (Array.of_list (if ordinary="peer" then Stdlib.List.map2 (-) (peer_counts ()) !opening else Stdlib.List.map (!) counters))')
+    code=code.replace('let opening = ref []','let opening = ref []\nlet bytes = ref 0.')
+    code=code.replace('  let line=edits.', '  let start_bytes=if mode="check" then allocation () else 0. in\n  let line=edits.')
+    code=code.replace('  ask();if mode="check" then', '  ask();if mode="check" && i>0 then bytes:= !bytes +. (allocation () -. start_bytes);if mode="check" then')
+    code=code.replace('^"#"^ints (Array.of_list (if ordinary=', '^"#"^string_of_int (int_of_float !bytes)^"#"^ints (Array.of_list (if ordinary=')
+    assert 'int_of_float !bytes' in code and 'bytes:=' in code
     return code
 
 
 def main():
+    run.native += 'let allocation () = Gc.allocated_bytes ()\n'
+    run.browser += 'let allocation () = 0.\n'
     folder = run.build(True,generate)
     with sync_playwright() as pw:
         chrome = pw.chromium.launch(executable_path=shutil.which('google-chrome'))
@@ -112,8 +134,10 @@ def main():
                             return result
                         finally:
                             page.close()
+                    allocated={}
                     for k in clients+['indexed','counted']:
-                        sig,stats=sample(k,'check').split('#')
+                        sig,mem,stats=sample(k,'check').split('#')
+                        allocated[k]=int(mem)
                         assert reference.setdefault(seed,sig)==sig
                         if k=='indexed':
                             bitmap=list(map(int,stats.split(',')))
@@ -136,10 +160,12 @@ def main():
                                 candidates[last[key]]+=1
                         assert edits==sorted(candidates,key=lambda j:(-candidates[j],j))[:64]
                     counters=list(map(int,stats.split(',')))
-                    assert bitmap[0]+sum(bitmap[3:])==bitmap[1]==counters[1]==peer[0]
+                    assert bitmap==counters and counters[1]==peer[0]
+                    if runtime=='native':
+                        print('ALLOC',json.dumps([case,seed,allocated]),flush=True)
                     assert bitmap[2]==counters[2]==peer[0]-peer[1]
                     assert counters[0]+sum(counters[3:])==counters[1]
-                    print('WORK',case,runtime,seed,edits[0],len(cuts),bitmap[0],*counters,*peer,flush=True)
+                    print('WORK',case,runtime,seed,edits[0],len(cuts),*counters,*peer,flush=True)
                     results={k:[] for k in clients}
                     for i in range(len(clients)):
                         for k in clients[i:]+clients[:i]:

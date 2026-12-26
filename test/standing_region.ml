@@ -245,3 +245,25 @@ let () =
   S.set x 7; S.set y 8; assert (force root=[7;64;7;8;64]);
   assert (!calls=[(8,56);(7,30);(5,12);(3,6)]);
   assert (S.evaluations r=23)
+
+let () =
+  reset ();
+  let r = S.create ~clock:(n "reuse") in
+  let inputs = Array.init 96 (S.input r) in
+  let expected = Array.init 96 Fun.id in
+  let plus = Array.map (fun v -> S.map (S.watch v) ~f:succ) inputs in
+  let root = S.thunk ~name:(n "repeated-batches")
+      (S.all (Array.to_list plus)) in
+  ignore (force root);
+  for batch=1 to 200 do
+    let n = if batch mod 2=0 then 96 else batch mod 7 + 1 in
+    let before = S.evaluations r in
+    for i=0 to n-1 do
+      let idx=(i+batch) mod 96 in
+      S.set inputs.(idx) (-batch);
+      expected.(idx) <- batch+100;
+      S.set inputs.(idx) expected.(idx)
+    done;
+    assert (force root = Array.to_list (Array.map succ expected));
+    assert (S.evaluations r=before+2*n+1)
+  done

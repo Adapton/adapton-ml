@@ -10,7 +10,7 @@ type region = {
   mutable sealed : bool;
   mutable running : bool;
   mutable broken : bool;
-  mutable buckets : job list array;
+  mutable buckets : job option array;
   mutable high : int;
   mutable ready : int array;
   mutable sources : job list;
@@ -25,6 +25,10 @@ and job = {
   mutable selected : bool;
   mutable dirty : bool;
   mutable queued : bool;
+  (* A job belongs to at most one bucket. Reuse the same Some block
+     on every insertion. Unlink before invoking the job. *)
+  entry : job option;
+  mutable next : job option;
   mutable run : unit -> bool;
 }
 
@@ -54,7 +58,7 @@ let create ~clock =
    draining we never need to revisit a completed word. Use 16 bits per
    word to keep every operation within the portable OCaml int range. *)
 let init_buckets r height =
-  r.buckets <- Array.make (height+1) [];
+  r.buckets <- Array.make (height+1) None;
   r.ready <- Array.make (1 + (height lsr 4)) 0
 
 let mark r rank =
@@ -66,8 +70,9 @@ let enqueue j =
   if j.active && j.selected && not j.queued then (
     let r = j.region in
     j.queued <- true;
-    if r.buckets.(j.rank) = [] then mark r j.rank;
-    r.buckets.(j.rank) <- j :: r.buckets.(j.rank);
+    j.next <- r.buckets.(j.rank);
+    if j.next = None then mark r j.rank;
+    r.buckets.(j.rank) <- j.entry;
     r.high <- max j.rank r.high)
 
 let cached t = Option.get t.cached
@@ -78,7 +83,7 @@ let make region children compute =
   editor region;
   if region.sealed then invalid_arg "Standing: sealed region";
   let rank = Stdlib.List.fold_left (fun h j -> max h (j.rank+1)) 0 children in
-  let job = {region; rank; children; parents=[]; active=false; selected=true; dirty=true; queued=false;
+  let rec job = {region; entry=Some job; next=None; rank; children; parents=[]; active=false; selected=true; dirty=true; queued=false;
              run=(fun () -> false)} in
   let t = {job; cached=None; equal=(==)} in
   job.run <- (fun () ->
@@ -164,11 +169,13 @@ let rec propagate limit j =
     | parents -> fan_out (min limit (j.rank+1)) parents
 
 let rec run_bucket r rank = function
-  | [] -> ()
-  | j :: rest ->
+  | None -> ()
+  | Some j ->
+      let rest = j.next in
+      j.next <- None;
       j.queued <- false;
       let limit =
-        if rest <> [] then -1
+        if rest <> None then -1
         else if r.high < 0 then max_int
         else rank + 1 in
       propagate limit j;
@@ -182,7 +189,7 @@ let drain r =
       let i = (!word lsl 4) + first_bit bits in
       r.ready.(!word) <- bits land (bits-1);
       let jobs = r.buckets.(i) in
-      r.buckets.(i) <- [];
+      r.buckets.(i) <- None;
       if i = r.high then r.high <- -1;
       run_bucket r i jobs)
   done;

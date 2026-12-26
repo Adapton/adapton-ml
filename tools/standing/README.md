@@ -1,10 +1,47 @@
 # Adapton Standing Demand
 
-This comparison reports ordinary Adapton, Adapton Standing Demand and Jane Street Incremental (JSI). Fresh and the ordinary fixed graph are diagnostic controls. For the original checker tables, pipe the output of `python3 tools/standing/run.py --scope` to `python3 tools/standing/summary.py --scope`. The current workflow measures direct parent recomputation.
+This comparison reports ordinary Adapton, Adapton Standing Demand and Jane Street Incremental (JSI). Fresh and the ordinary fixed graph are diagnostic controls. For the original checker tables, pipe the output of `python3 tools/standing/run.py --scope` to `python3 tools/standing/summary.py --scope`. The current workflow measures fan-out and ready-queue storage.
+
+## Multiple consumers and reusable links
+
+Use `opam exec -- python3 -u tools/standing/probe.py` in the workflow
+environment. Each group below uses the same fixed graph and source edits.
+
+| Dispatch and storage | Export | Deferred |
+| --- | --- | --- |
+| Sole consumer, list queue (c9b544a) | prior | previous |
+| Multiple consumers, list queue (1ba40d6) | forked | shared |
+| Multiple consumers, reusable queue links | standing | deferred |
+
+The seventh client is JSI (peer). Run seven cyclic starting orders per
+seed. Hold dispatch constant between the last two rows. On 1ba40d6 the
+same command measured just the first two rows and JSI, with five
+rotations and the second row named standing and deferred.
+
+When a value changes, visit each distinct parent once. A selected, unqueued
+parent can run directly if it has only that input or if all its inputs
+are current by height. At a fork cap the safe height at the next level
+and send any further work through the queue. This limits stack growth
+and keeps a short branch from running a join ahead of its longer sibling.
+
+Each job has a prebuilt option pointing to itself and a mutable link to the
+next pending job. Removing a job clears the link before running it. The
+queued bit prevents two simultaneous insertions. The buckets and masks are
+still allocated during construction. This removes queue entry allocations,
+not allocations of values, maps or the graph itself.
+
+WORK adds a direct-at-fork count just after the direct frontier count below.
+In the first follow-up only, the previous insertion count precedes the new
+one. In the latest run both queues must match on all seven work counters.
+ALLOC rows report native Gc.allocated_bytes differences around each edit
+and demand accumulated over 128 repairs in check mode. They exclude the
+oracle. Compare differences, since the probes also have a cost. Chrome
+reports elapsed times only. The instrumented copies run separately.
+
 
 ## Direct parent recomputation
 
-Use `opam exec -- python3 -u tools/standing/probe.py`. The driver compares
+At c9b544a use `opam exec -- python3 -u tools/standing/probe.py`. The driver compares
 JSI (peer), indexed Export before and after the change (prior, standing),
 and Deferred before and after (previous, deferred). The previous scheduler
 is reconstructed from the implementation and matches the pre-Loop section
