@@ -72,11 +72,12 @@ let rec tree lp thunks lo hi =
     Some (thunk (node_name lp.name lp.symbols.(fst lp.chunks.(c))) run_node (l, thunks.(c), r))
   end
 
-(** [make ~name ?k items ~init f]: the loop over [items], each a step's symbol and input, from the initial value
+(** [prepare ~name ?k items ~init f] builds the chunks shared by both schedules.
+    [make ~name ?k items ~init f]: the loop over [items], each a step's symbol and input, from the initial value
     [init], step [i] computing [f before s x] from the cell [before] holding the value before it; chunked at whole level
     [k] (default 0: a chunk a step). Nothing runs until [run]. [f] should be a top-level function, so that its thunks
     are the same across a re-run (a closure made afresh is a new thunk each time). *)
-let make ~name ?(k = 0) (items : (Symbol.t * 'x) array) ~(init : 's) (f : 's cell -> Symbol.t -> 'x -> 's) : ('x, 's) t =
+let prepare ~name ?(k = 0) (items : (Symbol.t * 'x) array) ~(init : 's) (f : 's cell -> Symbol.t -> 'x -> 's) : ('x, 's) t * unit thunk array =
   let n = Array.length items in
   let symbols = Array.map fst items and inputs = Array.map snd items in
   let values = Array.map (fun s -> (cell_at (value_name name s) : 's cell)) symbols in
@@ -88,7 +89,11 @@ let make ~name ?(k = 0) (items : (Symbol.t * 'x) array) ~(init : 's) (f : 's cel
   Array.iteri (fun c (a, b) -> for i = a to b - 1 do chunk_of.(i) <- c done) chunks;
   let lp = { name; symbols; inputs; values; init; chunks; chunk_of; root = None; f } in
   let thunks = Array.init (Array.length chunks) (chunk_thunk lp) in
-  { lp with root = tree lp thunks 0 (Array.length chunks) }
+  lp, thunks
+
+let make ~name ?(k = 0) items ~init f =
+  let lp, thunks = prepare ~name ~k items ~init f in
+  { lp with root = tree lp thunks 0 (Array.length thunks) }
 
 (** Bring the loop up to date (the first time, run every step in order; after a change, repair the paths the change
     marked) and return the last value. *)
