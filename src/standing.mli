@@ -47,6 +47,13 @@ val observe_local : group -> 'a t -> 'a observer
     input change signals it once, until it is forced again. The thunk
     remains usable after release. Reserve a unique export name. *)
 val observe_export : group -> name:Symbol.t -> 'a t -> 'a Engine.thunk * 'a observer
+
+(** Owned inputs only. Calling the reader inside an ordinary thunk records
+    a direct clock read. The first reader after a write can settle pending
+    work, even after the observer is released. Unlike a named export,
+    each reader re-evaluates on a changed clock even for equal output. *)
+val observe_reader : group -> 'a t -> (unit -> 'a) * 'a observer
+
 val release : 'a observer -> unit
 
 (** End a batch by forcing live roots in registration order. A regular

@@ -342,6 +342,21 @@ let observe_local group result =
     if r.high < 0 && r.used = 0 then cached result else settle r result in
   register group read ignore
 
+(* Fuse the export into each ordinary reader. Each gets its own clock
+   edge. A single put signals all readers, including those that wait
+   across several intervening stabilizations. *)
+let observe_reader group result =
+  let observer = observe_local group result in
+  let r = result.job.region in
+  let read () =
+    check r;
+    r.boundary <- Listening;
+    if r.high < 0 && r.used = 0 then (
+      ignore (Engine.get r.clock);
+      cached result)
+    else settle r result in
+  read, observer
+
 (* The named export is a second demand path. Its ordinary clock read
    arms one notification. Once signaled it cannot need another until
    its next evaluation, even if the editor settles the queue first. *)
