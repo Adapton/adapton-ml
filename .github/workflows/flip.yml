@@ -27,4 +27,4 @@ jobs:
         if: always()
         with:
           name: reversal
-          path: flip*.log
+          path: flip*.*

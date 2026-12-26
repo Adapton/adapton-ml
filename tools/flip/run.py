@@ -28,7 +28,7 @@ script=(folder/'testweb.bc.js').read_text()
 
 
 def sample(env,mode,client,n,k,seed,steps,initial=0,rev=0,order=0,delay=0):
-    args=list(map(str,[mode,client,n,k,seed,steps,initial,rev,order,delay]))
+    args=list(map(str,[mode,client,n,k,seed,steps,initial,rev,order,delay,1024]))
     if env=='native':
         return sp.check_output([folder/'testnative.exe',*args],text=True).strip()
     page=chrome.new_page()
@@ -55,6 +55,12 @@ def probe(env):
                 h=sample(env,'history',client,2,5,17,12,start,rev,order)
                 print('HISTORY',env,start,rev,order,h)
                 assert h.startswith('ok ')
+                fixture=json.loads(sample(env,'fixture',client,2,5,17,2,start,rev,order))
+                path=Path(f'flip-{start}-{rev}-{order}.json')
+                if env=='native':
+                    path.write_text(json.dumps(fixture))
+                else:
+                    assert fixture==json.loads(path.read_text())
 
 
 def bench(env,n,k):

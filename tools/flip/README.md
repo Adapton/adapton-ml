@@ -22,3 +22,14 @@ One pair root per scaled run. Compare a single Incremental selector,
 prebuilt opposite DAGs, rebuilding both sums under bind, and Adapton
 reading the guard before demanding the other named formula. Measure a
 repeated flip and undo, verifying every pair in a separate process.
+
+## Coarser source blocks
+
+Run `opam exec -- python3 tools/flip/run.py` with the versions in
+`.github/workflows/flip.yml`. The first trial at 2310873 used 64 entries
+per candidate cut. This trial tests 1024 before the same K3, K5 and K7
+symbol rule. Keep the midpoint as a mandatory boundary. Input values
+and ordered outputs are unchanged. Use the first commit to reproduce
+the 64-entry run. Both charge construction of the chunk index. Report
+the whole comparison separately for each runner. The flip fixtures
+record opening, one change and undo in both orders in History mode.

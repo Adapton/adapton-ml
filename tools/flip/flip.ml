@@ -3,6 +3,7 @@ module I = Incremental.Make ()
 let int i=int_of_string args.(i)
 let mode,client=args.(1),args.(2)
 let n,k,seed,steps=int 3,int 4,int 5,int 6
+let stride=int 11
 let initial=int 7=1 and reverse=int 8=1 and yfirst=int 9=1 and lag=int 10
 let input=Array.init n (fun i -> if n=2 then 1 else 1+((i*37+seed*17+i/97) mod 8))
 let sum lo hi =
@@ -19,8 +20,8 @@ let fresh cached =
 let sizes=ref []
 let partition leaf join =
   let starts=ref [] in
-  for i=(n-1)/64 downto 1 do
-    let x=i*64 in
+  for i=(n-1)/stride downto 1 do
+    let x=i*stride in
     if x<>n/2 && Symbol.whole_level (Symbol.nat i)>=k then starts:=x:: !starts
   done;
   let half lo hi =
@@ -93,7 +94,7 @@ let create ()=match client with
   | "adapton" -> adapton () | _ -> incremental ()
 let active i=if i mod 2=0 then initial else not initial
 let run () =
-  set_mode (if mode="history" then History else if mode="count" then Performance else Timing);
+  set_mode (if mode="history" || mode="fixture" then History else if mode="count" then Performance else Timing);
   reset_stats ();
   let t=Array.make (steps+1) 0. in
   let index=ref 0 and mismatch=ref None in
@@ -119,6 +120,7 @@ let run () =
     match !mismatch with
     | Some(i,x,y) -> Printf.sprintf "wrong %d %d %d" i x y
     | None when mode="time" -> String.concat "," (Array.to_list (Array.map (fun x->Printf.sprintf "%.3f" (x*.1e6)) t))
+    | None when mode="fixture" -> History.to_json (history ())
     | None when mode="history" ->
        let h=history () in Printf.sprintf "ok %d %d" (Stdlib.List.length h.events) (Stdlib.List.length h.edges)
     | None ->
@@ -126,5 +128,8 @@ let run () =
        Printf.sprintf "ok %d %d %d %d %d %d %d %d" m (made-m) r (recomputed-r)
          (s.edge_signals- !warm.edge_signals) (s.repair_checks- !warm.repair_checks)
          (s.reevaluations- !warm.reevaluations) (Stdlib.List.length !sizes)
-  with exn -> Printf.sprintf "exception %d %s" !index (Printexc.to_string exn)
+  with exn ->
+    match !mismatch with
+    | Some(i,x,y) -> Printf.sprintf "wrong %d %d %d" i x y
+    | None -> Printf.sprintf "exception %d %s" !index (Printexc.to_string exn)
 let ()=publish (run ())
