@@ -250,6 +250,7 @@ type forest =
   | Fork of int * int * forest * forest
   | Scores of int * int * int array array * int array M.t * int
 
+let slices = client="views" || client="inline"
 let blocks k =
   let starts = ref [paths] in
   for i=(paths-1)/128 downto 1 do
@@ -261,7 +262,7 @@ let blocks k =
   if mode="check" then sizes := Array.to_list lengths;
   let rec build i j =
     if j=i+1 then (
-      let a = Array.sub initial cuts.(i) lengths.(i) in
+      let a = if slices then initial else Array.sub initial cuts.(i) lengths.(i) in
       if client="indexed" || client="compact" then Scores (0,cuts.(i),a,M.empty,all score a)
       else Leaf (0,cuts.(i),a))
     else let m=(i+j)/2 in
@@ -403,12 +404,14 @@ let tree_client k =
 (* A wire edit contains only changed (site, predecessor) pairs. Discard
    slot identity and unchanged neighbors before handing it to the client. *)
 let wires =
-  if client="sites" || client="pages" || client="maximum" then (
-    let p = parents () in
+  if slices || client="sites" || client="pages" || client="maximum" then (
+    let pending = Hashtbl.create 256 in
     Array.map (fun change ->
       let writes = ref [] in
       update (fun i j ->
-        if p.(i)<>j then (p.(i)<-j; writes:=(i,j):: !writes)) change;
+        let old = match Hashtbl.find_opt pending i with
+          | Some p -> p | None -> if i mod 4=0 then -1 else i-1 in
+        if old<>j then (Hashtbl.replace pending i j; writes:=(i,j):: !writes)) change;
       !writes) edits)
   else [||]
 
@@ -417,12 +420,15 @@ let wires =
    of every new link are opened, so there can be no outgoing dependency
    from a cold reader to a live site. Pages never close on undo. *)
 type part = Cold of int * int * int | Live of int * int
-type view = Static of int | Dynamic of int
+type view = Static of int | Dynamic of int | Pair of view * view
 type region =
   | Range of int * int array array * part list
   | Branch of int * index * index
 and index = region * view
-let read_view = function Static x -> x | Dynamic id -> force (thunk_at (Symbol.nat (2*n+id)))
+let rec read_view join = function
+  | Static x -> x
+  | Dynamic id -> force (thunk_at (Symbol.nat (2*n+id)))
+  | Pair (l,r) -> let left = read_view join l in join left (read_view join r)
 
 let site_tree k page join =
   let pred i = cell_at (Symbol.nat (i+1)) in
@@ -436,22 +442,30 @@ let site_tree k page join =
   let additive = client<>"maximum" in
   let cold a l h =
     let t = ref 0 in
-    for x=l to h-1 do
+    if additive then (
+      for x=l to h-1 do
+        let v = ref 0 and ids = a.(x) in
+        for j=0 to Array.length ids-1 do
+          v := !v + weights.(ids.(j)); t := !t + !v
+        done
+      done;
+      t := !t land mask)
+    else for x=l to h-1 do
       let v = ref 0 and ids = a.(x) in
       for j=0 to Array.length ids-1 do
-        v := !v + weights.(ids.(j)); t := (if additive then plus !t !v else join !t !v)
+        v := !v + weights.(ids.(j)); t := join !t !v
       done
     done;
     Cold (l,h,!t) in
-  let rec build = function
+  let rec build hi = function
     | Scores _ -> assert false
     | Leaf (_,lo,a) ->
-        let group = cold a 0 (Array.length a) in
+        let group = if slices then cold a lo hi else cold a 0 (Array.length a) in
         let total = match group with Cold (_,_,v) -> v | _ -> assert false in
         Range (lo,a,[group]),Static total
     | Fork (_,cut,l,r) ->
-        let a = build l and b = build r in
-        Branch (cut,a,b),Static (join (read_view (snd a)) (read_view (snd b))) in
+        let a = build cut l and b = build hi r in
+        Branch (cut,a,b),Static (join (read_view join (snd a)) (read_view join (snd b))) in
   let live a parts =
     Stdlib.List.fold_left (fun acc -> function
       | Cold (_,_,v) -> join acc v
@@ -460,18 +474,21 @@ let site_tree k page join =
           for x=l to h-1 do
             Array.iter (fun i -> t := join !t (site i)) a.(x)
           done; !t) 0 parts in
-  let rec promote writes id ((reg,_) as old) ids =
+  let rec promote writes depth id ((reg,_) as old) ids =
     if ids=[] then old else
     let node f =
       ignore (thunk (Symbol.nat (2*n+id)) f ()); Dynamic id in
     match reg with
     | Branch (cut,l,r) ->
         let left,right = Stdlib.List.partition (fun i -> i<cut) ids in
-        let a = promote writes (id*2) l left in
-        let b = promote writes (id*2+1) r right in
+        let a = promote writes (depth+1) (id*2) l left in
+        let b = promote writes (depth+1) (id*2+1) r right in
         if a==l && b==r then old else
-        Branch (cut,a,b),node (fun () ->
-          let x = read_view (snd a) in join x (read_view (snd b)))
+        let view =
+          if (client="inline" || client="maximum") && depth mod 4<>3 then Pair (snd a,snd b)
+          else node (fun () ->
+            let x = read_view join (snd a) in join x (read_view join (snd b))) in
+        Branch (cut,a,b),view
     | Range (lo,a,parts) ->
         let rec split x = function
           | [] -> assert false
@@ -486,9 +503,9 @@ let site_tree k page join =
                 let tail = if j=h then ps else cold a j h::ps in
                 let rest = Live (i,j)::tail in
                 if i=l then rest else cold a l i::rest) in
-        let next = Stdlib.List.fold_left (fun ps i -> split (i-lo) ps) parts ids in
+        let next = Stdlib.List.fold_left (fun ps i -> split (if slices then i else i-lo) ps) parts ids in
         Range (lo,a,next),node (fun () -> live a next) in
-  let start = build (blocks k) in
+  let start = build paths (blocks k) in
   let cmd = cell (Symbol.text "wires") (0,start,M.empty,[]) in
   let root = thunk (Symbol.text "total") (fun () ->
     let _,tree,seen,writes = get cmd in
@@ -499,9 +516,9 @@ let site_tree k page join =
       else M.add (i/(4*page)) () seen,(i/4)::ids in
     let seen,ids = Stdlib.List.fold_left (fun acc (i,j) -> add (add acc i) j)
       (seen,[]) writes in
-    let next = promote writes 1 tree ids in
+    let next = promote writes 0 1 tree ids in
     Stdlib.List.iter (fun (i,j) -> put (pred i) j) writes;
-    next,seen,read_view (snd next)) () in
+    next,seen,read_view join (snd next)) () in
   let current = ref (start,M.empty) and version = ref 0 and pending = ref false in
   let send writes =
     if !pending then invalid_arg "demand before another edit";

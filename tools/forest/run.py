@@ -76,7 +76,7 @@ def run(chrome,n):
     sites = len(sys.argv)>3 and sys.argv[3]=='sites'
     if sites:
         assert pattern=='root'
-        methods=['scan','sites','pages','named','compact','patch']
+        methods=['scan','sites','views','inline','compact','patch']
     dual='direct' if unit else 'dual'
     seeds = [17,42,73]
 
@@ -112,7 +112,7 @@ def run(chrome,n):
     history_errors=[]
     if sites:
         k=3
-        for m in ['sites','pages','maximum']:
+        for m in ['sites','views','inline','maximum']:
             for env in ['native','chrome']:
                 sample(env,m,'probe',n,0,17,8)
             h=sample('native',m,'history',32,0,17,8)

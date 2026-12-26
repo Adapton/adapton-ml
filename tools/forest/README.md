@@ -92,3 +92,34 @@ in a persistent map and adjusts that leaf's sum. Restoration drops a map
 entry when the original path returns. Both use memoized subtree sums.
 These are specialized clients for explicit slot edits and an additive
 answer. They do not expose per-site dependency reversals to the engine.
+
+## Independent sites under a single root
+
+Run `python tools/forest/run.py 100000 root sites` or replace the size
+with 1000000. The generator translates the same linked trace to changed
+(site, predecessor) pairs before timing. Only the generator and oracle see
+the replacement slots. A reversal submits four writes and an exchange two.
+A single named cell receives the batch and previous directory handle.
+Demand the stable root after each command. The driver never updates a sum.
+
+Initially site IDs are stored densely in independent records of four.
+This layout lets the first fold scan immutable ranges without materializing
+a million thunks. The first edit touching an endpoint promotes its original
+storage record, including unchanged readers. Every new cross-record link
+opens both endpoints. Every remaining cold record is therefore isolated.
+Active sites read their guard and force the named predecessor. They stay
+live through undo. Cold ranges split by rescanning, without subtraction.
+A persistent K3 tree combines old cold folds and live site results.
+
+Sites copies the original K3 chunks. Views keeps the same boundaries as
+slices of the immutable input. Inline also groups four binary reduction
+levels between memoization points. Pages is an alternate promotion unit
+of four initial records. Unbounded growth of the live set, arbitrary
+initial layouts, cycles and large fan-out are outside the timing claim.
+
+For correctness, probe single-link writes, branching, a reversed dependency
+between distant groups, repeat demands and restoration. Compare both sum
+and maximum to fresh traversal of the actual predecessor array. The driver
+also compares 32-site Histories and checks every timed workload separately
+against the reverse oracle. The two specialized timing controls, Compact
+and Incremental Patch, still consume whole replacement slots.
