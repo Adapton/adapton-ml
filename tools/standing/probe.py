@@ -1,0 +1,141 @@
+"""Matched graph ablations. Only the separate check executable path counts work."""
+import json
+import shutil
+import subprocess as sp
+from statistics import median
+from playwright.sync_api import sync_playwright
+import run
+
+clients = ['peer','standing','skip','local','both']
+cases = [('scope100',100000,8),('reach',100000,8),('scope',50000,8),('single',50000,1)]
+seeds = [17,42,73]
+
+
+def generate(case):
+    code = run.driver(case)
+    impl = (run.root/'src/standing.ml').read_text().split('module Pending')[0]
+    # Compile the trial in the driver, without extending the public API.
+    def wrap(name,body):
+        return 'module '+name+' = struct\nmodule Engine = Adapton\n'+body+'\nend\n'
+    counted = (impl.replace('let enqueue j =','let enqueue j = incr attempts;')
+               .replace('j.queued <- true;', 'incr pushes; j.queued <- true;')
+               .replace('region.count <-','incr jobs; region.count <-')
+               .replace('when t.equal old v -> ()','when t.equal old v -> incr stops')
+               .replace('let jobs = r.buckets.', 'incr scans; let jobs = r.buckets.')
+               .replace('r.buckets.(!i) <- [];','if jobs=[] then incr empty; r.buckets.(!i) <- [];')
+               .replace('Engine.put r.clock r.epoch','(incr writes; Engine.put r.clock r.epoch)')
+               .replace('ignore (Engine.get r.clock)','(incr reads; ignore (Engine.get r.clock))'))
+    skip = (impl.replace('mutable high : int;', 'mutable high : int; mutable bits : int array;')
+            .replace('high=(-1);','high=(-1); bits=[||];')
+            .replace('let rec activate j =','r.bits <- Array.make ((Array.length r.buckets+29)/30) 0; let rec activate j =')
+            .replace('let rec wire j =','r.bits <- Array.make ((Array.length r.buckets+29)/30) 0; let rec wire j =')
+            .replace('j.queued <- true;', '''j.queued <- true;
+    let w = j.rank / 30 in
+    r.bits.(w) <- r.bits.(w) lor (1 lsl (j.rank mod 30));'''))
+    a,b = skip.index('    let i = ref 0 in'),skip.index('    r.high <- -1;')
+    skip = skip[:a]+'''    let w = ref 0 in
+    while !w * 30 <= r.high do
+      let mask = r.bits.(!w) in
+      if mask=0 then incr w else (
+        let low = mask land (-mask) in
+        let rec index n x = if x=1 then n else index (n+1) (x lsr 1) in
+        let i = !w * 30 + index 0 low in
+        r.bits.(!w) <- mask lxor low;
+        let jobs = r.buckets.(i) in
+        r.buckets.(i) <- [];
+        Stdlib.List.iter (fun j -> j.queued <- false; j.run ()) jobs)
+    done;
+''' + skip[b:]
+    extra = '''
+let attempts, pushes, jobs, stops, scans, empty, writes, reads =
+  ref 0,ref 0,ref 0,ref 0,ref 0,ref 0,ref 0,ref 0
+let counters = [attempts; pushes; jobs; stops; scans; empty; writes; reads]
+''' + wrap('Measured',counted) + wrap('Skip',skip)
+    adapter = (run.here/'adapters.ml').read_text().split('module Scheduled () = struct')[1]
+    a=code.index('let standing () =')
+    b=code.index('let ()=',a)
+    body=code[a:b]
+    assert 'Adapters.Scheduled ()' in body
+    for name,backend,local in [('local','Standing',True),('skip','Skip',False),
+                               ('both','Skip',True),('counted','Measured',False)]:
+        ad=adapter
+        if local:
+            ad=ad.replace('Standing.observe group (Standing.thunk ~name:(Symbol.text "result") t)',
+                          'Standing.observe_local group t')
+            assert 'observe_local' in ad
+        extra += 'module V'+name+' () = struct'+ad.replace('Standing.',backend+'.')+'\n'
+        extra += body.replace('let standing ()','let '+name+' ()').replace('Adapters.Scheduled ()','V'+name+' ()')
+    code = code[:b]+extra+code[b:]
+    code = code.replace(';"standing"]',';"standing";"skip";"both";"local";"counted"]')
+    code = code.replace('let edit,ask,inspect=', '''let edit,ask,inspect=match ordinary with
+ | "skip"->skip() | "local"->local() | "both"->both() | "counted"->counted()
+ | _ -> ''')
+    code = code.replace('  let line=edits.(max 0 (i-1)/2)', '''  if i=1 then Stdlib.List.iter (fun v -> v:=0) counters;
+  let line=edits.((max 0 (i-1)/2) mod 64)''')
+    code = code.replace('Array.make 129 0.', 'Array.make (if mode="check" then 129 else 1153) 0.')
+    code = code.replace('Array.make(2*Array.length edits+1)0.', 'Array.make (if mode="check" then 129 else 1153) 0.')
+    code = code.replace('ints (Array.of_list !calls)', 'ints (Array.of_list (Stdlib.List.map (!) counters))')
+    assert '1153' in code and 'mod 64' in code
+    return code
+
+
+def main():
+    folder = run.build(True,generate)
+    with sync_playwright() as pw:
+        chrome = pw.chromium.launch(executable_path=shutil.which('google-chrome'))
+        for case,n,width in cases:
+            exe = 'single' if width==1 else 'scope'
+            js = (folder/f'chrome{exe}.bc.js').read_text()
+            reference = {}
+            for runtime in ['chrome','native']:
+                for seed in seeds:
+                    def sample(client,mode):
+                        args=[mode,str(n),'9',str(seed),client,str(width),case]
+                        if runtime=='native':
+                            return sp.check_output([folder/f'native{exe}.exe',*args],text=True).strip()
+                        page=chrome.new_page()
+                        try:
+                            errors=[]
+                            page.on('pageerror',lambda e: errors.append(str(e)))
+                            page.evaluate('x=>{globalThis.benchArgs=x}', ' '.join([case]+args))
+                            page.add_script_tag(content=js)
+                            result=page.evaluate('globalThis.benchResult')
+                            assert result and not errors,errors
+                            return result
+                        finally:
+                            page.close()
+                    for k in clients+['counted']:
+                        sig,stats=sample(k,'check').split('#')
+                        assert reference.setdefault(seed,sig)==sig
+                    program,cuts,edits=[list(map(int,x.split(','))) for x in sig.split(';')]
+                    if case=='reach':
+                        first=set(cuts)
+                        last,candidates={},{}
+                        for i,x in enumerate(program):
+                            if i in first:
+                                start=i
+                            key,op=divmod(x,3)
+                            if op:
+                                last[key]=i
+                                if i>=8:
+                                    candidates[i]=0
+                            elif 8<=last[key]<start:
+                                candidates[last[key]]+=1
+                        assert edits==sorted(candidates,key=lambda j:(-candidates[j],j))[:64]
+                    counters=list(map(int,stats.split(',')))
+                    assert counters[1]==counters[2] and counters[-2:]==[128,128]
+                    print('WORK',case,runtime,seed,edits[0],len(cuts),*counters,flush=True)
+                    results={k:[] for k in clients}
+                    for i in range(5):
+                        for k in clients[i:]+clients[:i]:
+                            ts=list(map(int,sample(k,'time').split()))
+                            assert len(ts)==1153 and ts==sorted(ts) and ts[0]>0
+                            results[k].append([ts[0],ts[128]-ts[0],ts[-1]-ts[128]])
+                    print('PROBE',json.dumps([case,runtime,seed,results]),flush=True)
+                    for k,rows in results.items():
+                        print(k,[median(xs) for xs in zip(*rows)])
+        chrome.close()
+
+
+if __name__=='__main__':
+    main()

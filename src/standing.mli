@@ -36,6 +36,11 @@ val pair : left:Symbol.t -> right:Symbol.t -> 'a t -> 'b t ->
     Ordinary thunks may be observed as well. *)
 val group : unit -> group
 val observe : group -> 'a Engine.thunk -> 'a observer
+
+(** Seal an input-only graph for a terminal editor observation.
+    No imports or ordinary thunk export. [value] settles pending edits
+    even before stabilization. Release ends automatic refresh. *)
+val observe_local : group -> 'a t -> 'a observer
 val release : 'a observer -> unit
 
 (** End a batch by forcing live roots in registration order. A regular

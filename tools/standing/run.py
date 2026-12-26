@@ -100,7 +100,7 @@ def driver(case):
             + ' )times; samples := times\nlet encode ' + encode + '\n' + export)
 
 
-def build(scopes_only=False):
+def build(scopes_only=False, generate=driver):
     work = here/'generated'
     work.mkdir(exist_ok=True)
     cases = ['single','scope'] if scopes_only else ['single','scope','reversal','sort']
@@ -114,7 +114,7 @@ def build(scopes_only=False):
             if case=='sort' and env=='chrome':
                 continue # the original packed sort keys exceed the JS integer range
             name = env+case
-            code = (prefix if case!='sort' else '') + check + adapters + driver(case)
+            code = (prefix if case!='sort' else '') + check + adapters + generate(case)
             (work/(name+'.ml')).write_text(code)
             rules.append(f'(executable (name {name}) (modules {name}) (modes {mode}) (libraries adapton incremental {lib}))')
             targets.append(str(work.relative_to(root)/(name+ext)))

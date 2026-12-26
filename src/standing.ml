@@ -3,6 +3,7 @@
 type region = {
   engine : Engine.engine;
   clock : int Engine.cell;
+  mutable local : bool;
   mutable epoch : int;
   mutable sealed : bool;
   mutable running : bool;
@@ -43,7 +44,7 @@ let editor r =
 let create ~clock =
   let engine = !Engine.e in
   if engine.stack <> [] then invalid_arg "Standing.create inside a thunk";
-  {engine; clock=Engine.cell clock 0; epoch=0; sealed=false; running=false;
+  {engine; clock=Engine.cell clock 0; local=false; epoch=0; sealed=false; running=false;
    broken=false; buckets=[||]; high=(-1); sources=[]; count=0}
 
 let enqueue j =
@@ -94,7 +95,7 @@ let set x v =
     if j.active then (
       enqueue j;
       r.epoch <- r.epoch + 1;
-      Engine.put r.clock r.epoch))
+      if not r.local then Engine.put r.clock r.epoch))
 
 let import r read =
   let t = make r [] read in
@@ -118,7 +119,7 @@ let settle r result =
   check r;
   r.running <- true;
   try
-    ignore (Engine.get r.clock);
+    if not r.local then ignore (Engine.get r.clock);
     (* Refresh every imported observation to rebuild this thunk's trace.
        Owned inputs are queued directly by set. *)
     Stdlib.List.iter enqueue r.sources;
@@ -135,7 +136,7 @@ let settle r result =
   with exn ->
     r.running <- false; r.broken <- true; raise exn
 
-let thunk ~name result =
+let seal result =
   let r = result.job.region in
   editor r;
   if r.sealed then invalid_arg "Standing: already exported";
@@ -149,7 +150,11 @@ let thunk ~name result =
         activate child) j.children;
       enqueue j) in
   activate result.job;
-  r.sources <- Stdlib.List.rev (Stdlib.List.filter (fun j -> j.active) r.sources);
+  r.sources <- Stdlib.List.rev (Stdlib.List.filter (fun j -> j.active) r.sources)
+
+let thunk ~name result =
+  let r = result.job.region in
+  seal result;
   Engine.thunk name (fun () -> settle r result) ()
 
 (* Each ordinary export needs its own read trace. Retain the union of
@@ -203,6 +208,19 @@ let register group read detach =
   (try demand () with exn -> detach (); raise exn);
   group.roots <- demand :: group.roots;
   {group; read; demand; detach; live=true}
+
+(* A terminal observer has no outward DCG edge. Without imports, every
+   wake-up comes from set and is already in the region queue. *)
+let observe_local group result =
+  outside group;
+  let r = result.job.region in
+  if r.sources <> [] then invalid_arg "Standing.observe_local: imported source";
+  seal result;
+  r.local <- true;
+  let read () =
+    check r;
+    if r.high < 0 then cached result else settle r result in
+  register group read ignore
 
 let observe group root = register group (fun () -> Engine.force root) ignore
 

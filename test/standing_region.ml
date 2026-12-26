@@ -140,3 +140,22 @@ let () =
   let k = S.evaluations r in
   put x 11;
   assert (force l=9 && force h=10 && S.evaluations r=k)
+
+let () =
+  reset ();
+  let r = S.create ~clock:(n "local") and g = S.group () in
+  let x = S.input r 2 and y = S.input r 3 in
+  let joined = S.map2 (S.watch x) (S.watch y) ~f:( + ) in
+  let o = S.observe_local g joined in
+  assert (S.value o=5 && S.evaluations r=3);
+  S.set x 10; S.set x 4; S.set y 8;
+  assert (S.value o=12 && S.evaluations r=6);
+  S.stabilize g; assert (S.evaluations r=6);
+  rejects (fun () -> S.thunk ~name:(n "sealed") joined);
+  S.release o; S.set x 1; S.stabilize g;
+  assert (S.evaluations r=6);
+  rejects (fun () -> S.value o);
+  let imports = S.create ~clock:(n "nonlocal") in
+  let z = S.import imports (fun () -> 42) in
+  rejects (fun () -> S.observe_local g z);
+  assert (force (S.thunk ~name:(n "still-open") z)=42)
