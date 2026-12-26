@@ -1,12 +1,15 @@
 """Matched graph ablations. Only the separate check executable path counts work."""
 import json
+import sys
 import shutil
 import subprocess as sp
 from statistics import median
 from playwright.sync_api import sync_playwright
 import run
 
-clients = ['peer','prior','forked','standing','previous','shared','deferred']
+sizes = '--sizes' in sys.argv
+clients = (['peer','small','medium','deferred','large'] if sizes else
+           ['peer','forked','prior','standing','shared','previous','deferred'])
 cases = [('scope100',100000,8),('reach',100000,8),('scope',50000,8),('single',50000,1)]
 seeds = [17,42,73]
 
@@ -15,38 +18,20 @@ def generate(case):
     code = run.driver(case)
     impl = (run.root/'src/standing.ml').read_text().split('module Pending')[0]
     reusable = impl
-    # Rebuild the list representation for both dispatch controls.
-    impl = (impl.replace('buckets : job option array','buckets : job list array')
-            .replace('Array.make (height+1) None;','Array.make (height+1) [];')
-            .replace('let rec job = {region; entry=Some job; next=None;', 'let job = {region;')
-            .replace('if rest <> None then -1','if rest <> [] then -1')
-            .replace('r.buckets.(i) <- None;', 'r.buckets.(i) <- [];'))
-    impl = impl[:impl.index('  (* A job belongs')] + impl[impl.index('  mutable run :'):]
-    impl = impl[:impl.index('    j.next <- r.buckets')] + '''    if r.buckets.(j.rank) = [] then mark r j.rank;
-    r.buckets.(j.rank) <- j :: r.buckets.(j.rank);
-''' + impl[impl.index('    r.high <- max'):]
-    impl = impl[:impl.index('  | None -> ()',impl.index('let rec run_bucket'))] + '''  | [] -> ()
-  | j :: rest ->
-''' + impl[impl.index('      j.queued <- false;'):]
-    # Restore the previous sole-consumer rule and original edge wiring.
-    a,b=impl.index('(* At a fork'),impl.index('let rec propagate limit')
-    baseline=impl[:a]+'''(* The only consumer can bypass the queue if it has no other input
-   or if its height is known to be safe. Keep the original frontier
-   through a direct chain: skipping a unary node does not make a join
-   safe while a sibling is still pending. Fan-out uses normal enqueue. *)
-'''+impl[b:]
-    a,b=baseline.index('    | [] -> ()',baseline.index('let rec propagate')),baseline.index('let rec run_bucket')
-    baseline=baseline[:a]+'    | parents -> Stdlib.List.iter enqueue parents\n\n'+baseline[b:]
-    baseline=baseline[:baseline.index('(* Register each parent')]+baseline[baseline.index('let seal result ='):]
-    for fn in ['activate','wire']:
-        baseline=baseline.replace(f'      Stdlib.List.iter {fn} j.children;\n      link j',
-            f'''      Stdlib.List.iter (fun child ->
-        child.parents <- j :: child.parents;
-        {fn} child) j.children''')
+    def pinned(sha):
+        return sp.check_output(['git','show',sha+':src/standing.ml'],
+                               cwd=run.root,text=True).split('module Pending')[0]
+    baseline = pinned('bcc60c1729aa08e4e3ea1860c71d6dba05af018e')
+    impl = pinned('1ba40d65c743c3e0a6263c025bfd73a9009a34c0')
+    if sizes:
+        reusable = reusable.replace('let capacity = 16','let capacity = 4')
     def wrap(name,body):
         return 'module '+name+' = struct\nmodule Engine = Adapton\n'+body+'\nend\n'
     def count(body):
-        return (body.replace('j.queued <- true;', 'incr pushes; j.queued <- true;')
+        return (body.replace('j.queued <- true;', 'incr pushes; incr depth; peak:=max !depth !peak; j.queued <- true;')
+                .replace('j.queued <- false;', 'decr depth; j.queued <- false;')
+                .replace('let spill r j =', 'let spill r j = incr spills;')
+                .replace('    buffer.(i) <- buffer.(i-1);','    incr shifts; buffer.(i) <- buffer.(i-1);')
                 .replace('         if p.run ()', '         incr fork; if p.run ()')
                 .replace('region.count <-','incr jobs; region.count <-')
                 .replace('when t.equal old v ->', 'when t.equal old v -> incr stops;')
@@ -59,29 +44,34 @@ def generate(case):
 let pushes, jobs, stops, unary, alone, frontier =
   ref 0,ref 0,ref 0,ref 0,ref 0,ref 0
 let fork = ref 0
-let counters = [pushes; jobs; stops; unary; alone; frontier; fork]
+let depth, peak, spills, shifts = ref 0,ref 0,ref 0,ref 0
+let counters = [pushes; jobs; stops; unary; alone; frontier; fork; peak; spills; shifts; depth]
 ''' + wrap('Before',baseline) + wrap('Forked',impl) + wrap('Measured',count(reusable)) + wrap('Previous',count(impl))
+    if sizes:
+        for cap in (4,8,32):
+            extra += wrap('Cap'+str(cap),reusable.replace('let capacity = 4','let capacity = '+str(cap)))
     adapter = (run.here/'adapters.ml').read_text().split('module Scheduled () = struct')[1]
     a=code.index('let standing () =')
     b=code.index('let ()=',a)
     body=code[a:b]
     assert 'Adapters.Scheduled ()' in body
-    for name,backend in [('forked','Forked'),('shared','Forked'),('prior','Before'),('previous','Before'),('deferred','Standing'),
-                         ('indexed','Previous'),('counted','Measured')]:
+    variants = [('forked','Forked'),('shared','Forked'),('prior','Before'),('previous','Before'),('deferred','Standing'),
+                         ('indexed','Previous'),('counted','Measured')]
+    if sizes:
+        variants += [('small','Cap4'),('medium','Cap8'),('large','Cap32')]
+    for name,backend in variants:
         ad=adapter
-        if name in ('deferred','previous','shared'):
+        if name in ('deferred','previous','shared','small','medium','large'):
             ad=ad.replace('Standing.observe group (Standing.thunk ~name:(Symbol.text "result") t)',
                           'snd (Standing.observe_export group ~name:(Symbol.text "result") t)')
             assert 'observe_export' in ad
         extra += 'module V'+name+' () = struct'+ad.replace('Standing.',backend+'.')+'\n'
         extra += body.replace('let standing ()','let probe_'+name+' ()').replace('Adapters.Scheduled ()','V'+name+' ()')
     code = code[:b]+extra+code[b:]
-    code = code.replace(';"standing"]',';"standing";"forked";"shared";"deferred";"prior";"previous";"indexed";"counted"]')
-    code = code.replace('let edit,ask,inspect=', '''let edit,ask,inspect=match ordinary with
- | "forked"->probe_forked() | "shared"->probe_shared()
- | "deferred"->probe_deferred() | "prior"->probe_prior() | "previous"->probe_previous()
- | "indexed"->probe_indexed() | "counted"->probe_counted()
- | _ -> ''')
+    choices=''.join(';"'+name+'"' for name,_ in variants)
+    branches=''.join(' | "'+name+'"->probe_'+name+'()' for name,_ in variants)
+    code=code.replace(';"standing"]',';"standing"'+choices+']')
+    code=code.replace('let edit,ask,inspect=', 'let edit,ask,inspect=match ordinary with'+branches+' | _ -> ')
     code = code.replace('  let line=edits.(max 0 (i-1)/2)', '''  if i=1 then Stdlib.List.iter (fun v -> v:=0) counters;
   let line=edits.((max 0 (i-1)/2) mod 64)''')
     code = code.replace('Array.make 129 0.', 'Array.make (if mode="check" then 129 else 1153) 0.')
@@ -160,12 +150,13 @@ def main():
                                 candidates[last[key]]+=1
                         assert edits==sorted(candidates,key=lambda j:(-candidates[j],j))[:64]
                     counters=list(map(int,stats.split(',')))
-                    assert bitmap==counters and counters[1]==peer[0]
+                    assert bitmap[:8]==counters[:8] and counters[1]==peer[0]
+                    assert counters[-1]==bitmap[-1]==0
                     if runtime=='native':
                         print('ALLOC',json.dumps([case,seed,allocated]),flush=True)
                     assert bitmap[2]==counters[2]==peer[0]-peer[1]
-                    assert counters[0]+sum(counters[3:])==counters[1]
-                    print('WORK',case,runtime,seed,edits[0],len(cuts),*counters,*peer,flush=True)
+                    assert counters[0]+sum(counters[3:7])==counters[1]
+                    print('WORK',case,runtime,seed,edits[0],len(cuts),*counters[:-1],*peer,flush=True)
                     results={k:[] for k in clients}
                     for i in range(len(clients)):
                         for k in clients[i:]+clients[:i]:

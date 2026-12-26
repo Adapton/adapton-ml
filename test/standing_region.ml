@@ -267,3 +267,25 @@ let () =
     assert (force root = Array.to_list (Array.map succ expected));
     assert (S.evaluations r=before+2*n+1)
   done
+
+let () =
+  (* A single edit overflows the buffer during dispatch. All the maps
+     are unary, but their successors must wait in the queue. *)
+  reset ();
+  let r = S.create ~clock:(n "spill") in
+  let x = S.input r 0 in
+  let arms = Array.init 48 (fun i ->
+    let a = S.map (S.watch x) ~f:(fun v -> v+i) in
+    S.map a ~f:(fun v -> 2*v)) in
+  let y = S.input r 1 in
+  let result = S.map2 (S.all (Array.to_list arms)) (S.watch y)
+      ~f:(fun values v -> Stdlib.List.fold_left ( + ) v values) in
+  let g = S.group () in
+  let o = S.observe_local g result in
+  for i=1 to 20 do
+    let base = S.evaluations r in
+    S.set x i;
+    assert (S.value o=96*i+2256+i && S.evaluations r=base+99);
+    S.set y (i+1);
+    assert (S.value o=96*i+2256+i+1 && S.evaluations r=base+101)
+  done

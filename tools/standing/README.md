@@ -1,10 +1,40 @@
 # Adapton Standing Demand
 
-This comparison reports ordinary Adapton, Adapton Standing Demand and Jane Street Incremental (JSI). Fresh and the ordinary fixed graph are diagnostic controls. For the original checker tables, pipe the output of `python3 tools/standing/run.py --scope` to `python3 tools/standing/summary.py --scope`. The current workflow measures fan-out and ready-queue storage.
+This comparison reports ordinary Adapton, Adapton Standing Demand and Jane Street Incremental (JSI). Fresh and the ordinary fixed graph are diagnostic controls. For the original checker tables, pipe the output of `python3 tools/standing/run.py --scope` to `python3 tools/standing/summary.py --scope`. The current workflow measures a bounded buffer per region.
+
+## Region buffer
+
+Use a full checkout including 1ba40d6 and bcc60c1. The driver reads
+those revisions with git show to compile the earlier queue controls.
+Run `opam exec -- python3 -u tools/standing/probe.py` in the workflow
+environment. Run again with `--sizes` for the Deferred capacity sweep.
+
+| Queue | Export | Deferred |
+| --- | --- | --- |
+| Fork, list buckets (1ba40d6) | forked | shared |
+| Links, one per job (bcc60c1) | prior | previous |
+| Buffer, 16 per region | standing | deferred |
+
+The primary run rotates these six clients with peer (JSI). The capacity
+run rotates small (4), medium (8), deferred (16), large (32) and peer.
+Only the capacity changes in the three generated variants. Use the JSI
+control within each run. WORK counters after the fork count give peak
+pending jobs, spill events and insertion shifts before the JSI counters.
+The capacity run counts the smallest variant. Both runs require matching
+work and peak occupancy with list buckets, zero remaining pending jobs
+and matching recomputed and changed counts with JSI.
+
+The opening goes directly into list buckets. Subsequent repairs insert in
+descending height order in a fixed array and pop from its end. Ties keep
+the previous last-in-first-out policy. On overflow, transfer all pending
+jobs to list buckets and stay there until the batch finishes. The next
+repair can reuse the array. This leaves the height masks and fallback
+buckets allocated. The capacity bounds only the extra buffer, not the
+graph or the maximum size of a batch.
 
 ## Multiple consumers and reusable links
 
-Use `opam exec -- python3 -u tools/standing/probe.py` in the workflow
+At bcc60c1 use `opam exec -- python3 -u tools/standing/probe.py` in the workflow
 environment. Each group below uses the same fixed graph and source edits.
 
 | Dispatch and storage | Export | Deferred |

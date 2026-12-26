@@ -10,7 +10,10 @@ type region = {
   mutable sealed : bool;
   mutable running : bool;
   mutable broken : bool;
-  mutable buckets : job option array;
+  mutable buckets : job list array;
+  mutable buffer : job array;
+  mutable used : int;
+  mutable dense : bool;
   mutable high : int;
   mutable ready : int array;
   mutable sources : job list;
@@ -25,10 +28,6 @@ and job = {
   mutable selected : bool;
   mutable dirty : bool;
   mutable queued : bool;
-  (* A job belongs to at most one bucket. Reuse the same Some block
-     on every insertion. Unlink before invoking the job. *)
-  entry : job option;
-  mutable next : job option;
   mutable run : unit -> bool;
 }
 
@@ -52,28 +51,51 @@ let create ~clock =
   let engine = !Engine.e in
   if engine.stack <> [] then invalid_arg "Standing.create inside a thunk";
   {engine; clock=Engine.cell clock 0; boundary=Export; epoch=0; sealed=false; running=false;
-   broken=false; buckets=[||]; high=(-1); ready=[||]; sources=[]; count=0}
+   broken=false; buckets=[||]; buffer=[||]; used=0; dense=true; high=(-1); ready=[||]; sources=[]; count=0}
 
 (* One bit per height. Every parent has a strictly higher rank, so while
    draining we never need to revisit a completed word. Use 16 bits per
    word to keep every operation within the portable OCaml int range. *)
-let init_buckets r height =
-  r.buckets <- Array.make (height+1) None;
+let capacity = 16
+
+let init_buckets r height seed =
+  r.buffer <- Array.make capacity seed;
+  r.buckets <- Array.make (height+1) [];
   r.ready <- Array.make (1 + (height lsr 4)) 0
 
 let mark r rank =
   let w = rank lsr 4 in
   r.ready.(w) <- r.ready.(w) lor (1 lsl (rank land 15))
 
+let push_bucket r j =
+  if r.buckets.(j.rank) = [] then mark r j.rank;
+  r.buckets.(j.rank) <- j :: r.buckets.(j.rank);
+  r.high <- max j.rank r.high
+
+(* Descending height puts the next job at the end. New ties go after
+   old ties, preserving the bucket queue's last-in-first-out order. *)
+let rec insert buffer j i =
+  if i > 0 && buffer.(i-1).rank < j.rank then (
+    buffer.(i) <- buffer.(i-1);
+    insert buffer j (i-1))
+  else buffer.(i) <- j
+
+let spill r j =
+  r.dense <- true;
+  for i=0 to r.used-1 do push_bucket r r.buffer.(i) done;
+  r.used <- 0;
+  push_bucket r j
+
 let enqueue j =
   if j.active then j.dirty <- true;
   if j.active && j.selected && not j.queued then (
     let r = j.region in
     j.queued <- true;
-    j.next <- r.buckets.(j.rank);
-    if j.next = None then mark r j.rank;
-    r.buckets.(j.rank) <- j.entry;
-    r.high <- max j.rank r.high)
+    if r.dense then push_bucket r j
+    else if r.used = capacity then spill r j
+    else (
+      insert r.buffer j r.used;
+      r.used <- r.used+1))
 
 let cached t = Option.get t.cached
 let height t = t.job.rank
@@ -83,7 +105,7 @@ let make region children compute =
   editor region;
   if region.sealed then invalid_arg "Standing: sealed region";
   let rank = Stdlib.List.fold_left (fun h j -> max h (j.rank+1)) 0 children in
-  let rec job = {region; entry=Some job; next=None; rank; children; parents=[]; active=false; selected=true; dirty=true; queued=false;
+  let job = {region; rank; children; parents=[]; active=false; selected=true; dirty=true; queued=false;
              run=(fun () -> false)} in
   let t = {job; cached=None; equal=(==)} in
   job.run <- (fun () ->
@@ -169,19 +191,17 @@ let rec propagate limit j =
     | parents -> fan_out (min limit (j.rank+1)) parents
 
 let rec run_bucket r rank = function
-  | None -> ()
-  | Some j ->
-      let rest = j.next in
-      j.next <- None;
+  | [] -> ()
+  | j :: rest ->
       j.queued <- false;
       let limit =
-        if rest <> None then -1
+        if rest <> [] then -1
         else if r.high < 0 then max_int
         else rank + 1 in
       propagate limit j;
       run_bucket r rank rest
 
-let drain r =
+let drain_buckets r =
   let word = ref 0 in
   while !word lsl 4 <= r.high do
     let bits = r.ready.(!word) in
@@ -189,11 +209,31 @@ let drain r =
       let i = (!word lsl 4) + first_bit bits in
       r.ready.(!word) <- bits land (bits-1);
       let jobs = r.buckets.(i) in
-      r.buckets.(i) <- None;
+      r.buckets.(i) <- [];
       if i = r.high then r.high <- -1;
       run_bucket r i jobs)
   done;
   r.high <- -1
+
+(* Opening goes straight to buckets. Later batches start small. A
+   spill, even during propagation, moves all remaining work to buckets
+   until the current drain finishes. Stale slots only reference jobs
+   already retained by the fixed graph. *)
+let drain r =
+  while r.used > 0 do
+    let i = r.used-1 in
+    let j = r.buffer.(i) in
+    r.used <- i;
+    j.queued <- false;
+    let limit =
+      if i=0 then max_int
+      else if r.buffer.(i-1).rank = j.rank then -1
+      else j.rank+1 in
+    propagate limit j
+  done;
+  if r.dense then (
+    drain_buckets r;
+    r.dense <- false)
 
 let settle r result =
   check r;
@@ -223,7 +263,7 @@ let seal result =
   editor r;
   if r.sealed then invalid_arg "Standing: already exported";
   r.sealed <- true;
-  init_buckets r (height result);
+  init_buckets r (height result) result.job;
   let rec activate j =
     if not j.active then (
       j.active <- true;
@@ -246,7 +286,7 @@ let pair ~left ~right a b =
   if b.job.region != r || r.sealed || Symbol.equal left right then
     invalid_arg "Standing.pair: mixed regions, sealed region or duplicate name";
   r.sealed <- true;
-  init_buckets r (max (height a) (height b));
+  init_buckets r (max (height a) (height b)) a.job;
   let rec wire j =
     if not j.active then (
       j.active <- true;
@@ -299,7 +339,7 @@ let observe_local group result =
   r.boundary <- Local;
   let read () =
     check r;
-    if r.high < 0 then cached result else settle r result in
+    if r.high < 0 && r.used = 0 then cached result else settle r result in
   register group read ignore
 
 (* The named export is a second demand path. Its ordinary clock read
