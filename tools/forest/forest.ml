@@ -5,7 +5,7 @@ module I = Incremental.Make ()
 module M = Stdlib.Map.Make(Int)
 let int i = int_of_string args.(i)
 let mode,client,n,width,seed,steps = args.(1),args.(2),int 3,int 4,int 5,int 6
-let linked = Array.length args>7 && args.(7)="linked"
+let linked = Array.length args>7 && (args.(7)="linked" || args.(7)="tree")
 let paths = max 2 (n / (4*max 1 width))
 let segments = 4*paths
 let lo i = i*(n/segments) + min i (n mod segments)
@@ -241,7 +241,77 @@ let unit_client () = match client with
   | "patch" | "plain" -> sparse_delta (client="patch")
   | _ -> sparse_graph ()
 
+let sizes = ref []
+(* The whole forest is one persistent value. Every edit copies the
+   affected leaf arrays and their spines, then puts one new root.
+   Each version is unique, including on undo. *)
+type forest =
+  | Leaf of int * int * int array array
+  | Fork of int * int * forest * forest
+
+let blocks k =
+  let starts = ref [paths] in
+  for i=(paths-1)/128 downto 1 do
+    if Symbol.whole_level (Symbol.nat i)>=k then starts := i*128 :: !starts
+  done;
+  let cuts = Array.of_list (0 :: !starts) in
+  let count = Array.length cuts - 1 in
+  let lengths = Array.init count (fun i -> cuts.(i+1)-cuts.(i)) in
+  if mode="check" then sizes := Array.to_list lengths;
+  let rec build i j =
+    if j=i+1 then Leaf (0,cuts.(i),Array.sub initial cuts.(i) lengths.(i))
+    else let m=(i+j)/2 in
+      Fork (0,cuts.(m),build i m,build m j) in
+  build 0 count
+let rec replace version tree changes =
+  match changes,tree with
+  | [],_ -> tree
+  | _,Leaf (_,lo,a) ->
+      let b = Array.copy a in
+      Stdlib.List.iter (fun (s,v) -> b.(s-lo) <- v) changes;
+      Leaf (version,lo,b)
+  | _,Fork (_,cut,a,b) ->
+      let l,r = Stdlib.List.partition (fun (s,_) -> s<cut) changes in
+      Fork (version,cut,replace version a l,replace version b r)
+let tree_client k =
+  let start = blocks k in
+  let current = ref start and version = ref 0 in
+  let edit send e =
+    incr version;
+    current := replace !version !current e;
+    send !current in
+  match client with
+  | "tree" ->
+      let input = cell (Symbol.text "paths") start in
+      let rec visit (id,t) = match t with
+        | Leaf (_,_,a) -> all score a
+        | Fork (_,_,a,b) ->
+            let l = memo (Symbol.nat (id*2)) visit (id*2,a) in
+            plus l (memo (Symbol.nat (id*2+1)) visit (id*2+1,b)) in
+      let root = thunk (Symbol.text "sum") (fun () -> visit (1,get input)) () in
+      edit (put input),(fun () -> force root)
+  | "split" ->
+      (* Prewire a map per leaf. Descend only changed spines. *)
+      let rec build = function
+        | Leaf (_,_,a) ->
+            let v = I.Var.create a in
+            I.map (I.Var.watch v) ~f:(all score),
+            (function Leaf (_,_,b) -> I.Var.set v b | _ -> assert false)
+        | Fork (_,_,a,b) ->
+            let l,left = build a in let r,right = build b in
+            let send = function
+              | Fork (_,_,x,y) ->
+                  let changed = function
+                    | Leaf (t,_,_) | Fork (t,_,_,_) -> t= !version in
+                  if changed x then left x;
+                  if changed y then right y
+              | _ -> assert false in
+            I.map2 l r ~f:plus,send in
+      let root,send = build start in observe (edit send) root
+  | _ -> invalid_arg client
+
 let create () =
+  if client="tree" || client="split" then tree_client (int 8) else
   if width=0 then unit_client () else
   if client="fresh" then fresh () else
   let sums = summaries () in
@@ -301,6 +371,6 @@ let () =
         if slots<>initial then failwith "undo";
         let ints a = "["^String.concat "," (Array.to_list (Array.map string_of_int a))^"]" in
         let diff = Array.mapi (fun i x -> x- !before.(i)) (counters ()) in
-        "["^ints answers^","^ints diff^"]") in
+        "["^ints answers^","^ints diff^","^ints (Array.of_list !sizes)^"]") in
     try publish (run ()) with exn ->
       publish (Printf.sprintf "ERROR %d %s" !step (Printexc.to_string exn)))

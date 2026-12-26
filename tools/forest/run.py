@@ -53,18 +53,22 @@ def run(chrome,n):
     js = path.read_text()
     methods = ['fresh','cached','adapton','global','partition','delta','layers','staged']
     pattern = sys.argv[2] if len(sys.argv)>2 else 'segments'
-    if pattern not in ('segments','sites','linked'):
+    if pattern not in ('segments','sites','linked','tree'):
         raise ValueError(pattern)
     unit = pattern!='segments'
     if unit:
         methods=['scan','plain','named','whole','local','patch','unroll','cut']
     if pattern=='linked':
         methods.append('fused')
+    tree = pattern=='tree'
+    k=1
+    if tree:
+        methods=['scan','tree','split']
     dual='direct' if unit else 'dual'
     seeds = [17,42,73]
 
     def sample(env,m,mode,size,width,seed,steps=120):
-        args = list(map(str,[mode,m,size,width,seed,steps,pattern]))
+        args = list(map(str,[mode,m,size,width,seed,steps,pattern,k]))
         if env=='native':
             raw=sp.check_output([exe,*args],text=True).strip()
         elif mode=='heap':
@@ -88,24 +92,30 @@ def run(chrome,n):
         return json.loads(raw)
 
     if n==10000:
-        h=sample('native','named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
-        assert h==sample('chrome','named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
+        h=sample('native','tree' if tree else 'named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
+        assert h==sample('chrome','tree' if tree else 'named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
         Path('forest-history.json').write_text(json.dumps(h))
         print('HISTORY matched')
-    for width in ([0] if unit else [1,256] if n==10000 else [256,4096]):
+    for level in ([1,3,5] if tree else [0] if unit else [1,256] if n==10000 else [256,4096]):
+        width,k=(0,level) if tree else (level,1)
         times,heaps,work={},{},{}
-        with open(f'forest-{pattern}-{n}-{width}.jsonl','w') as f:
+        with open(f'forest-{pattern}-{n}-{level}.jsonl','w') as f:
             def record(*row):
                 print(json.dumps(row),file=f,flush=True)
             for seed in seeds:
                 answers=None
-                for m in [dual]+methods:
+                for m in ([] if tree else [dual])+methods:
                     for env in ['native','chrome']:
                         result=sample(env,m,'check',n,width,seed)
                         if m==dual:
                             print('DUAL',env,n,width,seed,result if isinstance(result,str) else 'ok')
                             continue
-                        a,w=result
+                        a,w,lens=result
+                        if tree and m!='scan':
+                            assert sum(lens)==n//4
+                            record('sizes',seed,m,env,lens)
+                            if seed==17 and m=='tree' and env=='native':
+                                print('BLOCKS',n,k,len(lens),min(lens),median(lens),max(lens))
                         if answers is None:
                             answers=a
                         assert len(a)==121 and a==answers and a==a[::-1],(m,seed,env)
@@ -115,7 +125,7 @@ def run(chrome,n):
                         record('check',seed,m,env,a,w,h)
                 print('CHECK',n,width,seed)
                 for rep in range(3):
-                    i=3*rep
+                    i=rep if tree else 3*rep
                     for m in methods[i:]+methods[:i]:
                         for env in ['native','chrome']:
                             a=sample(env,m,'time',n,width,seed)
@@ -135,7 +145,7 @@ def run(chrome,n):
                 mem=[median(col) for col in zip(*(heaps[env,m,s] for s in seeds))]
                 cross=[lead(curve(m,[s]),curve(methods[0],[s])) for s in seeds]
                 counts=[median(col) for col in zip(*(work[env,m,s] for s in seeds))]
-                print('FOREST',json.dumps([env,n,width,m,[c[i] for i in (0,1,4,12,48,120)],repairs,mem,
+                print('TREE' if tree else 'FOREST',json.dumps([env,n,level,m,[c[i] for i in (0,1,4,12,48,120)],repairs,mem,
                       lead(c,fresh),cross,counts]))
 
 

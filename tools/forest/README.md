@@ -17,14 +17,14 @@ With Playwright installed in the Python environment and google-chrome on PATH, r
 
 ```sh
 for n in 10000 50000 100000 1000000; do
-  for workload in linked sites segments; do
+  for workload in tree linked sites segments; do
     opam exec -- python3 -u tools/forest/run.py "$n" "$workload"
   done
 done
 ```
 
 Each invocation builds both binaries and writes JSONL traces to the working
-directory. The default workflow runs linked. The other schedules can be
+directory. The default workflow runs tree. The other schedules can be
 repeated with the same command. Use an empty working directory for each
 run if retaining previous traces and the small history export.
 
@@ -65,3 +65,15 @@ stabilize before linking). The patch client requires every change to be
 delivered in order. The staged client hides the intermediate value.
 These shortcuts rely on explicit path boundaries and a scalar demand.
 No conclusion about arbitrary forests or a formal lower bound follows.
+
+## Stable root follow-up
+
+The tree schedule uses the identical linked edits on individual sites.
+Test a cut every 128 path slots against symbol levels 1, 3 and 5. Each
+replacement copies one or two leaf arrays and the spines leading to them.
+The Adapton tree puts this persistent forest into one input cell and
+forces one stable sum, memoizing each child by binary position. The
+Incremental split client builds the same tree, updates only changed
+leaves and stabilizes. Both compute short paths inside a leaf, so this
+is a second solution to the same demand, not a test of individual binds.
+The TREE records use the FOREST schema with level in the width field.
