@@ -16,6 +16,7 @@ module Fixed () = struct
   let map2 x y ~f = thunk (name ()) (fun () ->
     let a = force x in f a (force y)) ()
   let all xs = thunk (name ()) (fun () -> Stdlib.List.map force xs) ()
+  let structural t = t (* The ordinary engine compares structurally. *)
   let observe t = t
   let stabilize () = ()
   module Observer = struct let value_exn = force end
@@ -33,6 +34,7 @@ module Scheduled () = struct
   let map = Eager.map
   let map2 = Eager.map2
   let all = Eager.all
+  let structural t = Eager.set_equal t (fun a b -> compare a b = 0); t
   let observe t = Eager.observe group (Eager.thunk ~name:(Symbol.text "result") t)
   let stabilize () = Eager.stabilize group
   module Observer = struct let value_exn = Eager.value end

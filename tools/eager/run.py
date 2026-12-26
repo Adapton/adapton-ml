@@ -14,12 +14,12 @@ from playwright.sync_api import sync_playwright
 
 
 def controls(body):
-    # The full sort never takes a second demand. Use the physical cutoff.
+    # Only the first-chunk control uses structural equality at sorted nodes.
     body = body.replace('  I.State.set_max_height_allowed I.State.t 8192;', '')
     if 'let cutoff_run node=' in body:
         a = body.index('let cutoff_run node=')
         b = body.index('let source i', a)
-        body = body[:a] + 'let cutoff_run node=node in ' + body[b:]
+        body = body[:a] + 'let cutoff_run node=if fraction=0 then I.structural node else node in ' + body[b:]
     for name, backend in [('fixed', 'Fixed'), ('eager', 'Scheduled')]:
         yield f'let {name} =\n let module I = Adapters.{backend} () in\n' + body
 
@@ -88,23 +88,24 @@ def build():
 
 
 def run(chrome, folder, case):
-    sort = case=='sort'
+    sort = case in ('sort','first')
+    exe = 'sort' if sort else case
     scope = case in ('scope','single')
     n = 100000 if sort else 50000
-    clients = ['fresh','fixed','eager'] + (['general','bespoke'] if scope else ['adapton']) + ['incremental' if sort else 'peer']
+    clients = ['fresh','fixed','eager'] + (['general','bespoke'] if scope else ['adapton']) + (['incremental','structural'] if sort else ['peer'])
     for env in (['native'] if sort else ['native','chrome']):
         if env=='chrome':
             script=(folder/(env+case+'.bc.js')).read_text()
         for seed in ([17,42,73] if scope else [12345,12346,12347]):
             def sample(client,mode):
                 if sort:
-                    args = [str(seed),'100',client,mode]
+                    args = [str(seed),'first' if case=='first' else '100',client,mode]
                 elif scope:
                     args = [mode,str(n),'9',str(seed),client,'8' if case=='scope' else '1']
                 else:
                     args = [mode,str(n),str(seed),'0',client]
                 if env=='native':
-                    return sp.check_output([folder/(env+case+'.exe'),*args],text=True).strip()
+                    return sp.check_output([folder/(env+exe+'.exe'),*args],text=True).strip()
                 page=chrome.new_page()
                 try:
                     errors=[]
@@ -131,6 +132,6 @@ if __name__=='__main__':
     folder=build()
     with sync_playwright() as pw:
         chrome=pw.chromium.launch(executable_path=shutil.which('google-chrome'))
-        for case in ['single','scope','reversal','sort']:
+        for case in ['single','scope','reversal','first','sort']:
             run(chrome,folder,case)
         chrome.close()

@@ -49,5 +49,17 @@ let () =
     E.set a i; put flag (i mod 3=0); put y (i+1);
     assert (force root=i+(if i mod 3=0 then 8 else i+1))
   done;
+  let r3 = E.create ~clock:(n "clock3") in
+  let input = E.input r3 2 in
+  let arr = E.map (E.watch input) ~f:(fun i -> [|i mod 2|]) in
+  E.set_equal arr (fun a b -> a=b);
+  let bundle = E.all [arr;arr] in
+  let shared = E.thunk ~name:(n "bundle") bundle in
+  let answer = force shared in
+  E.set input 4;
+  assert (force shared == answer && E.evaluations r3=5);
+  E.set input 5;
+  assert (force shared = [[|1|];[|1|]] && E.evaluations r3=8);
+  rejects (fun () -> E.set_equal arr (=));
   reset ();
   rejects (fun () -> E.set k 4)

@@ -17,6 +17,9 @@ val import : region -> (unit -> 'a) -> 'a t
 val map : 'a t -> f:('a -> 'b) -> 'b t
 val map2 : 'a t -> 'b t -> f:('a -> 'b -> 'c) -> 'c t
 val all : 'a t list -> 'a list t
+(* Before sealing, choose an equality that implies interchangeability
+    for every consumer. Default is physical equality. *)
+val set_equal : 'a t -> ('a -> 'a -> bool) -> unit
 val height : 'a t -> int
 
 (** Seal the graph. Only ancestors of this output participate.

@@ -22,7 +22,7 @@ and job = {
   mutable run : unit -> unit;
 }
 
-type 'a t = { job : job; mutable cached : 'a option }
+type 'a t = { job : job; mutable cached : 'a option; mutable equal : 'a -> 'a -> bool }
 type 'a input = { src : 'a t; pending : 'a ref }
 type group = { state : Engine.engine; mutable roots : (unit -> unit) list }
 type 'a observer = {
@@ -60,14 +60,20 @@ let make region children compute =
   let rank = Stdlib.List.fold_left (fun h j -> max h (j.rank+1)) 0 children in
   let job = {region; rank; children; parents=[]; active=false; queued=false;
              run=ignore} in
-  let t = {job; cached=None} in
+  let t = {job; cached=None; equal=(==)} in
   job.run <- (fun () ->
     region.count <- region.count+1;
     let v = compute () in
     match t.cached with
-    | Some old when old == v -> ()
+    | Some old when t.equal old v -> ()
     | _ -> t.cached <- Some v; Stdlib.List.iter enqueue job.parents);
   t
+
+let set_equal x equal =
+  let r = x.job.region in
+  editor r;
+  if r.sealed then invalid_arg "Eager.set_equal: sealed region";
+  x.equal <- equal
 
 let input r v =
   let pending = ref v in
