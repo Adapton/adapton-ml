@@ -77,7 +77,7 @@ let rec tree lp thunks lo hi =
     [init], step [i] computing [f before s x] from the cell [before] holding the value before it; chunked at whole level
     [k] (default 0: a chunk a step). Nothing runs until [run]. [f] should be a top-level function, so that its thunks
     are the same across a re-run (a closure made afresh is a new thunk each time). *)
-let prepare ~name ?(k = 0) (items : (Symbol.t * 'x) array) ~(init : 's) (f : 's cell -> Symbol.t -> 'x -> 's) : ('x, 's) t =
+let prepare ~name ?(k = 0) (items : (Symbol.t * 'x) array) ~(init : 's) (f : 's cell -> Symbol.t -> 'x -> 's) : ('x, 's) t * unit thunk array =
   let n = Array.length items in
   let symbols = Array.map fst items and inputs = Array.map snd items in
   let values = Array.map (fun s -> (cell_at (value_name name s) : 's cell)) symbols in
