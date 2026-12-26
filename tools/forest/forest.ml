@@ -5,6 +5,7 @@ module I = Incremental.Make ()
 module M = Stdlib.Map.Make(Int)
 let int i = int_of_string args.(i)
 let mode,client,n,width,seed,steps = args.(1),args.(2),int 3,int 4,int 5,int 6
+let linked = Array.length args>7 && args.(7)="linked"
 let paths = max 2 (n / (4*max 1 width))
 let segments = 4*paths
 let lo i = i*(n/segments) + min i (n mod segments)
@@ -16,12 +17,18 @@ let weights = Array.init n (fun _ -> 1 + rand 7)
 let initial = Array.init paths (fun i -> Array.init 4 (fun j -> i*4+j))
 let edits =
   let slots = Array.copy initial and undo = ref [] in
+  (* Keep the first pair through a reversal, a tail exchange and a
+     reversal of the receiving path. Other schedules draw fresh slots. *)
+  let pair = ref (0,1) in
   let forward = Array.init (steps/2) (fun t ->
     let i = rand paths in
     let j = (i+1+rand (paths-1)) mod paths in
+    if t mod 3=0 then pair := (i,j);
+    let i,j = if not linked then i,j else
+      let x,y = !pair in if t mod 3=2 then y,x else x,y in
     let a = slots.(i) and b = slots.(j) in
     let change =
-      if t mod 2=0 then [i,Array.init 4 (fun x -> a.(3-x))]
+      if (if linked then t mod 3<>1 else t mod 2=0) then [i,Array.init 4 (fun x -> a.(3-x))]
       else [i,[|a.(0);a.(1);a.(2);b.(3)|];j,[|b.(0);b.(1);b.(2);a.(3)|]] in
     undo := Stdlib.List.map (fun (s,_) -> s,slots.(s)) change :: !undo;
     Stdlib.List.iter (fun (s,v) -> slots.(s) <- v) change;
@@ -165,6 +172,14 @@ let sparse_graph () =
             weights.(i) + (if k<0 then 0 else force (thunk_at (name k)))) ())) a in
       let read _ a = Array.fold_left (fun t i -> t+force (thunk_at (name i))) 0 a in
       alloc,(fun () -> ()),update (fun i j -> put (Hashtbl.find cells i) j),read)
+    else if client="fused" then (
+      let slots = Hashtbl.create 32 in
+      let alloc s a =
+        let v = cell (Symbol.nat (s+1)) a in
+        let t = thunk (Symbol.nat (paths+s+1)) (fun () -> score (get v)) () in
+        Hashtbl.add slots s (v,t) in
+      let change = Stdlib.List.iter (fun (s,a) -> put (fst (Hashtbl.find slots s)) a) in
+      alloc,(fun () -> ()),change,(fun s _ -> force (snd (Hashtbl.find slots s))))
     else if client="local" then (
       let vars = Hashtbl.create 32 in
       let alloc s a =

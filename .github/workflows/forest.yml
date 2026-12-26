@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  reach:
+  forest:
     strategy:
       fail-fast: false
       matrix:
@@ -22,13 +22,13 @@ jobs:
       - run: opam install -y dune incremental.v0.17.0 js_of_ocaml.6.4.1 mtime.2.2.0
       - shell: bash
         run: |
-          python3 -m venv /tmp/reach
-          /tmp/reach/bin/pip install playwright==1.55.0
+          python3 -m venv /tmp/forest
+          /tmp/forest/bin/pip install playwright==1.55.0
           google-chrome --version
           opam list --installed
-          opam exec -- /tmp/reach/bin/python -u tools/forest/run.py ${{ matrix.size }} sites | tee reach-run.log
+          opam exec -- /tmp/forest/bin/python -u tools/forest/run.py ${{ matrix.size }} linked | tee forest-run.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: reach-${{ matrix.size }}
-          path: reach-*
+          name: forest-${{ matrix.size }}
+          path: forest-*

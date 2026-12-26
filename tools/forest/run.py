@@ -52,14 +52,19 @@ def run(chrome,n):
     exe, path = build()
     js = path.read_text()
     methods = ['fresh','cached','adapton','global','partition','delta','layers','staged']
-    unit = len(sys.argv)>2 and sys.argv[2]=='sites'
+    pattern = sys.argv[2] if len(sys.argv)>2 else 'segments'
+    if pattern not in ('segments','sites','linked'):
+        raise ValueError(pattern)
+    unit = pattern!='segments'
     if unit:
         methods=['scan','plain','named','whole','local','patch','unroll','cut']
+    if pattern=='linked':
+        methods.append('fused')
     dual='direct' if unit else 'dual'
     seeds = [17,42,73]
 
     def sample(env,m,mode,size,width,seed,steps=120):
-        args = list(map(str,[mode,m,size,width,seed,steps]))
+        args = list(map(str,[mode,m,size,width,seed,steps,pattern]))
         if env=='native':
             raw=sp.check_output([exe,*args],text=True).strip()
         elif mode=='heap':
@@ -77,6 +82,7 @@ def run(chrome,n):
                 page.close()
         if raw.startswith('ERROR'):
             if m==dual and 'cyclic' in raw:
+                print('REJECT',env,size,width,seed,raw[:180])
                 return raw.split()[1]
             raise RuntimeError((args,raw))
         return json.loads(raw)
@@ -84,11 +90,11 @@ def run(chrome,n):
     if n==10000:
         h=sample('native','named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
         assert h==sample('chrome','named' if unit else 'adapton','history',32,0 if unit else 1,17,8)
-        Path('reach-history.json').write_text(json.dumps(h))
+        Path('forest-history.json').write_text(json.dumps(h))
         print('HISTORY matched')
     for width in ([0] if unit else [1,256] if n==10000 else [256,4096]):
         times,heaps,work={},{},{}
-        with open(f'reach-{n}-{width}.jsonl','w') as f:
+        with open(f'forest-{pattern}-{n}-{width}.jsonl','w') as f:
             def record(*row):
                 print(json.dumps(row),file=f,flush=True)
             for seed in seeds:
