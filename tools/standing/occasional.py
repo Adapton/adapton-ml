@@ -35,10 +35,11 @@ let rec count t a b j = match t with
   edit,ask,inspect''') + code[c:]
     code = code.replace('Array.make 129 0.', 'Array.make 1153 0.').replace('Array.make(2*Array.length edits+1)0.', 'Array.make 1153 0.')
     code = code.replace('edits.(max 0 (i-1)/2)', 'edits.((max 0 (i-1)/2) mod 64)')
+    # Ordinary trace repair can retain a structurally equal tree after undo.
     code = code.replace('  ask();if mode="check" then','''  ask();
   if period>0 && i mod period=0 then (
     let answer= !panel () in
-    if mode="check" then assert(answer == !editor ());
+    if mode="check" then assert(answer = !editor ());
     checksum := !checksum + count answer 0 m owner.(line));
   if mode="check" then''')
     code = code.replace('let () =\n  let ints', 'let emit = publish\nlet publish s = emit (string_of_int !checksum ^ ":" ^ s)\nlet () =\n  let ints')
