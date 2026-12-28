@@ -2,7 +2,7 @@
 
 [Run the type checker and explore the experiment drivers](EXAMPLES.md)
 
-Adapton is a OCaml library for incremental computation. Give a computation a name, change an input, then ask for the answer again. Adapton tracks what each computation read so it can reuse work that still holds.
+Adapton is an OCaml library for incremental computation. Give a computation a name, change an input, then ask for the answer again. Adapton tracks what each computation read so it can reuse work that still holds.
 
 **[Watch one edit](https://adapton.github.io/adapton-reports/023/#quickhull-movie)** · **[Explore crossover data](https://adapton.github.io/adapton-reports/012/#cumulative)** · **[OCaml in the browser](https://adapton.github.io/adapton-reports/028/#results)** · **[All reports](https://adapton.github.io/adapton-reports/)**
 
@@ -23,7 +23,9 @@ The animations illustrate dependencies in recorded examples. Use the timing plot
 
 ## Try two edits
 
-Install with `opam install adapton`. For the v8 APIs below, use the repository revision. Save the example as `main.ml` and add `(executable (name main) (libraries adapton))` to `dune`. Run `dune exec ./main.exe`.
+Adapton-ML 0.4.0 implements [Adapton standard v9](https://github.com/Adapton/adapton-consensus/blob/main/standard/release-v9.md). The opam package is [`adapton`](https://opam.ocaml.org/packages/adapton/). With OCaml 4.14 or later, run `opam update` and `opam install adapton.0.4.0`. If your index does not list it yet, use `opam pin add adapton.0.4.0 git+https://github.com/Adapton/adapton-ml.git#v0.4.0`.
+
+Save the example as `main.ml` and add `(executable (name main) (libraries adapton))` to `dune`. Run `dune exec ./main.exe`.
 
 ```ocaml
 open Adapton
@@ -45,6 +47,32 @@ let () =
 Bind each thunk body once and pass its inputs explicitly. The engine compares the function identity and argument when you publish a thunk under an existing name. Keep published values immutable and use `put` to change a cell.
 
 The first force records a **demanded computation graph** (DCG). The answer forces the parity thunk, which reads the input cell. Changing 2 to 4 signals both dependencies. On the next force, parity runs again and still returns zero, so the answer can reuse 40. Changing 4 to 5 changes parity and the answer must run again.
+
+## Keep an answer current with Standing Demand
+
+An editor can register a thunk once and refresh it after each batch of edits. Another client can still force the same thunk at any time. This example uses the ordinary engine API and the [v9 observer contract](https://github.com/Adapton/adapton-consensus/blob/main/standard/standing-v9.md).
+
+```ocaml
+open Adapton
+
+let double x = 2 * get x
+
+let () =
+  let x = cell (Symbol.text "quantity") 2 in
+  let total = thunk (Symbol.text "total") double x in
+  let group = Standing.group () in
+  let view = Standing.observe group total in
+  assert (Standing.value view = 4);
+  put x 3;
+  put x 5;
+  Standing.stabilize group;
+  assert (Standing.value view = 10);
+  Standing.release view;
+  put x 6;
+  assert (force total = 12)
+```
+
+Observation forces the root immediately. Stabilization visits live registrations in order, including duplicates. Reading a live handle also forces its root, even before stabilization. Release removes just that registration. The fixed-region and direct-reader APIs in [Standing](src/standing.mli) are experimental OCaml extensions.
 
 ## Measure or inspect a repair
 

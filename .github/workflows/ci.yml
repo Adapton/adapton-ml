@@ -21,6 +21,14 @@ jobs:
           ocaml-compiler: ${{ matrix.ocaml }}
       - run: opam install . --deps-only --with-test
       - run: opam exec -- dune build
+      - name: Check generated metadata and run the README examples
+        run: |
+          git diff --exit-code -- adapton.opam
+          mkdir readme_examples
+          echo '(executable (name main) (libraries adapton))' > readme_examples/dune
+          awk '/^```ocaml$/ { block=1; next } /^```$/ { block=0 } block' README.md > readme_examples/main.ml
+          test -s readme_examples/main.ml
+          opam exec -- dune exec ./readme_examples/main.exe
       - name: The tests, at the default stack (as opam-repository's CI runs them)
         run: opam exec -- dune test
       - name: The tests in history mode

@@ -8,6 +8,6 @@
 (homepage "https://adapton.org")
 (package
  (name adapton)
- (synopsis "Adapton as an OCaml library: named cells and thunks, demanded computation graphs, change propagation")
- (description "Named cells and thunks over OCaml data in a demanded computation graph, repaired after an edit by change propagation. With projected gets and forces, hash tries whose lookups are incremental, loops as level trees of thunks, Fumola's level trees, and a chunked, demand-driven incremental merge sort on a level tree built from the input list. Three modes: timing, performance (with the engine's counts), and a history mode that logs every event, node version and edge. Implements Adapton standard v8 with direct repair counters and optional settled checkpoints in history mode (Adapton/adapton-consensus).")
+ (synopsis "Incremental computation in OCaml with named thunks, change propagation and Standing Demand")
+ (description "Adapton tracks dependencies between named cells and thunks in a demanded computation graph. After an edit, force a root on demand or keep a group of roots current at batch boundaries with Standing Demand. Includes projected reads, incremental hash tries, loops, reductions and merge sort. Implements Adapton standard v9 with the v8 repair counters and settled checkpoints.")
  (depends (ocaml (>= 4.14))))
