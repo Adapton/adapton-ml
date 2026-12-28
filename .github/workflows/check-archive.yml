@@ -1,0 +1,27 @@
+name: Check opam archive
+on:
+  push:
+    branches: [release/check-opam-v0.4.0]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: Adapton/adapton-ml
+        run: |
+          set -eu
+          gh release view v0.4.0 --json url,assets --jq '{url,files:[.assets[].browserDownloadUrl]}' || true
+          test "$(gh api repos/Adapton/adapton-ml/commits/v0.4.0 --jq .sha)" = "ee1293858837656bde325ab257cb5fb946f8b072"
+          curl -fsSL --retry 3 https://github.com/Adapton/adapton-ml/archive/refs/tags/v0.4.0.tar.gz -o tag.tar.gz
+          curl -fsSL --retry 3 https://github.com/Adapton/adapton-ml/archive/ee1293858837656bde325ab257cb5fb946f8b072.tar.gz -o commit.tar.gz
+          echo 'fa728ea0a4cad71385402653d9aa822bc477a47c77d7a94482f375ed596b3f17  commit.tar.gz' | sha256sum -c -
+          for src in tag commit; do
+            mkdir "$src"
+            tar -xzf "$src.tar.gz" --strip-components=1 -C "$src"
+          done
+          diff -qr tag commit
+          sha256sum tag.tar.gz
+          sha512sum tag.tar.gz
