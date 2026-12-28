@@ -1,4 +1,10 @@
-## 0.3.2 (unreleased)
+## 0.4.0 (2026-12-27)
+
+- Support [Adapton standard v9](https://github.com/Adapton/adapton-consensus/blob/main/standard/release-v9.md). Use `Standing.group`, `observe`, `value`, `stabilize` and `release` to keep ordinary roots current across batches of edits.
+- Ordinary forces continue to work before stabilization and after release. The v8 history format, repair counters and settled checkpoints are unchanged.
+- Include experimental support for fixed regions and direct readers. These extensions are specific to OCaml.
+
+## 0.3.2 (2026-12-24)
 
 - After a single removal in merge sort, reuse unchanged value and symbol pairs in a freshly sorted leaf. Other thunk results and engine equality are unchanged.
 
