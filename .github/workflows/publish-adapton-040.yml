@@ -1,0 +1,48 @@
+name: Publish adapton 0.4.0
+on:
+  push:
+    branches: [release/publish-adapton-0.4.0]
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Verify and unpack the exact opam archive
+        run: |
+          curl --retry 3 -fsSL https://github.com/Adapton/adapton-ml/archive/ee1293858837656bde325ab257cb5fb946f8b072.tar.gz -o source.tar.gz
+          sha256sum source.tar.gz
+          sha512sum source.tar.gz
+          mkdir source
+          tar xzf source.tar.gz -C source --strip-components=1
+          curl --retry 3 -fsSL https://raw.githubusercontent.com/Adapton/adapton-consensus/f37c8c9c63a94c5f04e69816fac78ed7a110199e/experiments/standing/observer.ml -o observer.ml
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.2"
+      - name: Install, test and exercise v9 against the installed package
+        run: |
+          cp source/adapton.opam adapton.0.4.0.opam
+          opam lint adapton.0.4.0.opam
+          opam pin add -n -y adapton.0.4.0 ./source
+          opam install -y adapton.0.4.0 --with-test
+          opam exec -- ocamlopt -I "$(opam var lib)/adapton" adapton.cmxa observer.ml -o observer
+          printf '%s\n' 'observe g a left-root' 'observe g b right-root' 'value a' 'put left-input 7' 'force left-root' 'stabilize g' 'value b' 'release a' 'value a' 'force left-root' | ./observer > results
+          head -1 results
+          test "$(head -1 results | xargs)" = '3 8 14 released 8'
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the verified commit once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: Adapton/adapton-ml
+        run: |
+          test "$(gh api repos/Adapton/adapton-ml/commits/ee1293858837656bde325ab257cb5fb946f8b072 --jq .sha)" = ee1293858837656bde325ab257cb5fb946f8b072
+          gh release create v0.4.0 --target ee1293858837656bde325ab257cb5fb946f8b072 --title 'Adapton for OCaml 0.4.0' --notes 'Adapton standard v9 adds Standing Demand for ordinary roots. Observe a root, stabilize a group after a batch, read the result and release the registration. Ordinary forces remain available throughout. The v8 history format, repair counters and settled checkpoints are unchanged.
+
+          [Examples and installation](https://github.com/Adapton/adapton-ml/blob/v0.4.0/README.md) · [Release notes](https://github.com/Adapton/adapton-ml/blob/v0.4.0/CHANGES.md)'
+          gh release view v0.4.0 --json url,tagName,isDraft,targetCommitish
