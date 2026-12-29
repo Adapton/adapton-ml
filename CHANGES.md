@@ -1,3 +1,9 @@
+## 0.4.1 (2026-12-29)
+
+- Verify [Adapton standard v10](https://github.com/Adapton/adapton-consensus/blob/v10/standard/release-v10.md) in CI. The new type-checking experiment checks answers, graph histories and span counters across OCaml, Rust and Lean 4.
+- Add the [binding-view benchmark](https://github.com/Adapton/adapton-consensus/tree/v10/experiments/binding-views) and its crossover and repair speedup plots to the README. Fresh checks every definition in order. Adapton reuses the same checker in chunks.
+- The engine, public API and history format are unchanged from 0.4.0.
+
 ## 0.4.0 (2026-12-27)
 
 - Support [Adapton standard v9](https://github.com/Adapton/adapton-consensus/blob/main/standard/release-v9.md). Use `Standing.group`, `observe`, `value`, `stabilize` and `release` to keep ordinary roots current across batches of edits.

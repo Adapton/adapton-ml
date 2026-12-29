@@ -9,5 +9,5 @@
 (package
  (name adapton)
  (synopsis "Incremental computation in OCaml with named thunks, change propagation and Standing Demand")
- (description "Adapton tracks dependencies between named cells and thunks in a demanded computation graph. After an edit, force a root on demand or keep a group of roots current at batch boundaries with Standing Demand. Includes projected reads, incremental hash tries, loops, reductions and merge sort. Implements Adapton standard v9 with the v8 repair counters and settled checkpoints.")
+ (description "Adapton tracks dependencies between named cells and thunks in a demanded computation graph. After an edit, force a root on demand or keep a group of roots current at batch boundaries with Standing Demand. Includes projected reads, incremental hash tries, loops, reductions and merge sort. Implements Adapton standard v10 with the v8 repair counters and settled checkpoints.")
  (depends (ocaml (>= 4.14))))
