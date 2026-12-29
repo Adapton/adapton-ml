@@ -18,11 +18,17 @@ def source(old):
     return (run.root/'src/standing.ml').read_text()
 
 def instrument(s):
+    # Count the reader entry even when History records an action before arming.
+    start = s.index('let observe_reader group result =')
+    end = s.index('let observe_export',start)
+    reader = s[start:end]
+    hook = 'let read () ='
+    assert reader.count(hook) == 1, 'Standing reader instrumentation drifted'
+    s = s[:start]+reader.replace(hook,hook+' incr panels;')+s[end:]
     return (s.replace('let check r =','let check r = incr checks;')
             .replace('let outside g =','let outside g = incr outside_calls;')
             .replace('let stabilize group =','let stabilize group = incr batches;')
             .replace('let value obs =','let value obs = incr reads;')
-            .replace('  let read () =\n    check r;\n    r.boundary','  let read () =\n    incr panels; check r;\n    r.boundary')
             .replace('Engine.put r.clock r.epoch;', 'incr signals; Engine.put r.clock r.epoch;')
             .replace('j.queued <- true;', 'incr pushed; j.queued <- true;')
             .replace('region.count <- region.count+1;', 'incr jobs; region.count <- region.count+1;')
