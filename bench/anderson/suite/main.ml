@@ -29,8 +29,9 @@ let () =
     let op = next () in let a = next () in let b = next () in op, a, b) in
   let trace = Array.init steps (fun _ ->
     Array.init (next ()) (fun _ -> let i = next () in i, next ())) in
-  let incremental = Sys.argv.(1) = "graph" in
-  set_mode Timing;
+  let count = Sys.argv.(1) = "counts" in
+  let incremental = count || Sys.argv.(1) = "graph" in
+  set_mode (if count then Performance else Timing);
   let graph = lazy (
     let cells = Array.mapi (fun i x -> cell (Symbol.nat i) x) data in
     let nodes = Array.make (n+m) None in
@@ -44,6 +45,7 @@ let () =
     cells, node (n+m-1)) in
   let fresh = lazy (Array.append data (Array.make m 0)) in
   let samples = Array.map (fun edits ->
+    if count then reset_stats ();
     let start = now () in
     let answer =
       if incremental then (
@@ -56,5 +58,9 @@ let () =
         Array.iteri (fun i (op,a,b) -> values.(n+i) <- if op = 8 then values.(b + values.(a))
           else eval op values.(a) values.(b)) gates;
         values.(n+m-1)) in
+    if count then (
+      let s = stats () in
+      Printf.printf "%d,%d,%d,%d,%d\n" s.reevaluations answer s.edge_signals
+        s.repair_checks s.misses);
     now () - start, answer) trace in
-  Array.iter (fun (ns, answer) -> Printf.printf "%d,%d\n" ns answer) samples
+  if not count then Array.iter (fun (ns, answer) -> Printf.printf "%d,%d\n" ns answer) samples
