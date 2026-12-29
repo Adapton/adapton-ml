@@ -37,11 +37,11 @@ At 131,072 definitions, the graph took **13.18 ms** to build and answer, compare
 
 The second plot excludes startup. At 128 definitions the median ratio was 0.87×, favoring Fresh. At 131,072 it reached 330.46×. These are six paired runs per size at K = 6 on one machine, with three names and local type changes. A longer dependency chain can change the result.
 
-[Reproduce the benchmark](https://github.com/Adapton/adapton-consensus/tree/b9ef46865fb046cac368aec48fb1efb7d947e764/experiments/binding-views#measurement-and-replay) · [All sizes](https://github.com/Adapton/adapton-consensus/blob/b9ef46865fb046cac368aec48fb1efb7d947e764/experiments/binding-views/results.md) · [Chunk-size sweep](https://github.com/Adapton/adapton-consensus/blob/b9ef46865fb046cac368aec48fb1efb7d947e764/experiments/binding-views/tuning.md) · [Consensus proposal](https://github.com/Adapton/adapton-consensus/pull/60)
+[Reproduce the benchmark](https://github.com/Adapton/adapton-consensus/tree/b9ef46865fb046cac368aec48fb1efb7d947e764/experiments/binding-views#measurement-and-replay) · [All sizes](https://github.com/Adapton/adapton-consensus/blob/b9ef46865fb046cac368aec48fb1efb7d947e764/experiments/binding-views/results.md) · [Chunk-size sweep](https://github.com/Adapton/adapton-consensus/blob/b9ef46865fb046cac368aec48fb1efb7d947e764/experiments/binding-views/tuning.md) · [Standard v10](https://github.com/Adapton/adapton-consensus/releases/tag/v10)
 
 ## Try two edits
 
-Adapton-ML 0.4.0 implements [Adapton standard v9](https://github.com/Adapton/adapton-consensus/blob/main/standard/release-v9.md). The opam package is [`adapton`](https://opam.ocaml.org/packages/adapton/). With OCaml 4.14 or later, run `opam update` and `opam install adapton.0.4.0`. If your index does not list it yet, use `opam pin add adapton.0.4.0 git+https://github.com/Adapton/adapton-ml.git#v0.4.0`.
+Adapton-ML 0.4.1 checks [Adapton standard v10](https://github.com/Adapton/adapton-consensus/blob/v10/standard/release-v10.md). With OCaml 4.14 or later, install the [opam package](https://opam.ocaml.org/packages/adapton/) with `opam install adapton`. For this exact GitHub release use `opam pin add adapton.0.4.1 git+https://github.com/Adapton/adapton-ml.git#v0.4.1`.
 
 Save the example as `main.ml` and add `(executable (name main) (libraries adapton))` to `dune`. Run `dune exec ./main.exe`.
 
