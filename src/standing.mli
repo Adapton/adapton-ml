@@ -73,3 +73,13 @@ val evaluations : region -> int
     in order, including those signaled by earlier steps. *)
 val loop : group -> name:Symbol.t -> ?k:int -> (Symbol.t * 'x) array ->
   init:'s -> ('s Engine.cell -> Symbol.t -> 'x -> 's) -> unit observer
+
+(** Experimental. Observe a nonempty fixed collection of outputs in one
+    input-only region. One registration owns the entire collection. An
+    indexed read settles pending edits. Release invalidates all reads. *)
+val observe_batch : group -> 'a t array -> unit observer * (int -> 'a)
+
+(** As observe_batch, plus an ordinary reader that records a clock edge.
+    Like observe_reader the ordinary path remains usable after release. *)
+val observe_batch_reader : group -> 'a t array ->
+  unit observer * (int -> 'a) * (int -> 'a)

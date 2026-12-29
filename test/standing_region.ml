@@ -394,3 +394,47 @@ let () =
   assert (force b=14 && force a=13);
   reset ();
   rejects (fun () -> ignore (read ()))
+
+let () =
+  reset ();
+  let g = S.group () in
+  let r = S.create ~clock:(n "batch-clock") in
+  let x = S.input r 1 and y = S.input r 2 in
+  let a = S.map (S.watch x) ~f:succ in
+  let b = S.map2 a (S.watch y) ~f:( + ) in
+  let other = S.create ~clock:(n "other-clock") in
+  let z = S.watch (S.input other 0) in
+  rejects (fun () -> S.observe_batch g [||]);
+  rejects (fun () -> S.observe_batch g [|a;z|]);
+  let outputs = [|a;b;a|] in
+  let handle, get = S.observe_batch g outputs in
+  outputs.(0) <- z;
+  assert (get 0=2 && get 1=4 && get 2=2 && S.evaluations r=4);
+  S.set x 4; S.set y 9; S.stabilize g;
+  assert (S.evaluations r=8 && get 1=14);
+  S.set y 8;
+  assert (get 1=13 && get 0=5 && S.evaluations r=10);
+  S.stabilize g;
+  assert (S.evaluations r=10);
+  S.release handle; S.release handle;
+  S.set x 7; S.stabilize g;
+  assert (S.evaluations r=10);
+  rejects (fun () -> get 0);
+  let imported = S.import other (fun () -> 0) in
+  rejects (fun () -> S.observe_batch g [|imported|])
+
+let () =
+  reset ();
+  let g = S.group () and r = S.create ~clock:(n "indexed") in
+  let x = S.input r 2 and y = S.input r 7 in
+  let h, get, read = S.observe_batch_reader g
+    [|S.watch x; S.map2 (S.watch x) (S.watch y) ~f:( + )|] in
+  let a = thunk (n "panel-a") (fun () -> read 0) () in
+  let b = thunk (n "panel-b") (fun () -> read 1) () in
+  assert (force a=2 && force b=9);
+  S.set x 4; assert (force a=4);
+  S.set y 3; S.stabilize g;
+  assert (get 1=7 && force b=7);
+  S.release h; S.set x 5; S.stabilize g;
+  rejects (fun () -> get 0);
+  assert (force b=8 && force a=5)

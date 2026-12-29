@@ -261,12 +261,14 @@ let link j =
     | p :: _ when p == j -> ()
     | _ -> child.parents <- j :: child.parents) j.children
 
-let seal result =
+let seal_outputs result more =
   let r = result.job.region in
   editor r;
   if r.sealed then invalid_arg "Standing: already exported";
   r.sealed <- true;
-  init_buckets r (height result) result.job;
+  let top = Stdlib.List.fold_left (fun h x ->
+    max h (height x)) (height result) more in
+  init_buckets r top result.job;
   let rec activate j =
     if not j.active then (
       j.active <- true;
@@ -274,7 +276,10 @@ let seal result =
       link j;
       enqueue j) in
   activate result.job;
+  Stdlib.List.iter (fun t -> activate t.job) more;
   r.sources <- Stdlib.List.rev (Stdlib.List.filter (fun j -> j.active) r.sources)
+
+let seal result = seal_outputs result []
 
 let thunk ~name result =
   let r = result.job.region in
@@ -344,6 +349,41 @@ let observe_local group result =
     check r;
     if r.high < 0 && r.used = 0 then cached result else settle_checked r result in
   register group read ignore
+
+(* A fixed set of outputs with one registration and one lifetime. *)
+let observe_batch_reader group outputs =
+  outside group;
+  let first, more = match Array.to_list outputs with
+    | [] -> invalid_arg "Standing.observe_batch: empty"
+    | x :: xs -> x, xs in
+  let r = first.job.region in
+  if r.sources <> [] || Stdlib.List.exists (fun t -> t.job.region != r) more
+  then invalid_arg "Standing.observe_batch: expected one input-only region";
+  let roots = Array.copy outputs in
+  seal_outputs first more;
+  r.boundary <- Local;
+  let read () =
+    check r;
+    if r.high >= 0 || r.used > 0 then ignore (settle_checked r first) in
+  let token = register group read ignore in
+  let get i =
+    if not token.live then invalid_arg "Standing: released observer";
+    outside group;
+    read ();
+    cached roots.(i) in
+  let reader i =
+    check r;
+    let root = roots.(i) in
+    r.boundary <- Listening;
+    if r.high < 0 && r.used = 0 then (
+      ignore (Engine.get r.clock);
+      cached root)
+    else settle_checked r root in
+  token, get, reader
+
+let observe_batch group outputs =
+  let token, get, _ = observe_batch_reader group outputs in
+  token, get
 
 (* Fuse the export into each ordinary reader. Each gets its own clock
    edge. A single put signals all readers, including those that wait
