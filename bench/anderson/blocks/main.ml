@@ -41,7 +41,7 @@ let rec build cells k x id first count =
     let r = build cells k x (2*id+1) (first+half) (count-half) in
     thunk name join (l,r,k)
 
-let () =
+let single () =
   let arg i = int_of_string Sys.argv.(i) in
   let k = arg 1 and w = arg 2 in
   let x = ref (if k = 2 then 111 else 2) in
@@ -72,3 +72,73 @@ let () =
         force root) in
     now () - t, fst answer) in
   Array.iter (fun (ns,a) -> Printf.printf "%d,%d\n" ns a) samples
+
+let rec fixed cells k first count =
+  let open Standing in
+  let result =
+    if count = 1 then map (watch cells.(first)) ~f:(fun b -> reduce b k (fun () -> assert false))
+    else (
+      let half = count/2 in
+      let a = fixed cells k first half in
+      let b = fixed cells k (first+half) (count-half) in
+      map2 a b ~f:(fun (x,p) (y,q) -> (x*q+y) land mask, (p*q) land mask)) in
+  set_equal result (=);
+  result
+
+let batches () =
+  let mode = Sys.argv.(2) in
+  let arg i = int_of_string Sys.argv.(i) in
+  let k = arg 3 and w = arg 4 and size = arg 5 in
+  let edits = Array.init ((Array.length Sys.argv - 6)/2) (fun i -> arg (6+2*i), arg (7+2*i)) in
+  let data = Bytes.of_string (In_channel.input_all stdin) in
+  let n = Bytes.length data in
+  assert (k < 2 && n mod w = 0 && Array.length edits mod size = 0);
+  set_mode Timing;
+  let block j = Bytes.sub data (j*w) w in
+  let start = now () in
+  let write, demand =
+    match mode with
+    | "fresh" -> ignore, (fun _ -> reduce data k (fun () -> assert false))
+    | "direct" | "group" ->
+      let control = cell (Symbol.nat 0) 2 in
+      let cs = Array.init (n/w) (fun i -> cell (Symbol.nat (n+1+i)) (block i)) in
+      let root = build cs k control 1 0 (n/w) in
+      let write j = put cs.(j) (block j) in
+      if mode = "direct" then write, (fun _ -> force root)
+      else (
+        let g = Standing.group () in
+        let obs = Standing.observe g root in
+        write, (fun step ->
+          if step > 0 then Standing.stabilize g;
+          Standing.value obs))
+    | "region" | "buffered" | "eager" ->
+      let r = Standing.create ~clock:(Symbol.nat 0) in
+      let inputs = Array.init (n/w) (fun i -> Standing.input r (block i)) in
+      let g = Standing.group () in
+      let obs = Standing.observe_local g (fixed inputs k 0 (n/w)) in
+      let seen = if mode = "buffered" then Array.make (n/w) false else [||] in
+      let touched = ref [] in
+      let publish j = Standing.set inputs.(j) (block j) in
+      let write j =
+        if mode = "buffered" then (
+          if not seen.(j) then (seen.(j) <- true; touched := j :: !touched))
+        else (publish j; if mode = "eager" then Standing.stabilize g) in
+      write, (fun step ->
+        Stdlib.List.iter (fun j -> publish j; seen.(j) <- false) (Stdlib.List.rev !touched);
+        touched := [];
+        if step > 0 && mode <> "eager" then Standing.stabilize g;
+        Standing.value obs)
+    | _ -> invalid_arg "bad mode" in
+  let samples = Array.init (1 + Array.length edits / size) (fun step ->
+    let t = if step = 0 then start else now () in
+    if step > 0 then (
+      for at = (step-1)*size to step*size-1 do
+        let i,v = edits.(at) in
+        Bytes.set data i (Char.chr v);
+        write (i/w)
+      done);
+    let answer = demand step in
+    now () - t, fst answer) in
+  Array.iter (fun (ns,a) -> Printf.printf "%d,%d\n" ns a) samples
+
+let () = if Sys.argv.(1) = "--batch" then batches () else single ()
