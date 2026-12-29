@@ -73,17 +73,48 @@ let single () =
     now () - t, fst answer) in
   Array.iter (fun (ns,a) -> Printf.printf "%d,%d\n" ns a) samples
 
-let rec fixed cells k first count =
+let rec fixed_tree leaf first count =
   let open Standing in
   let result =
-    if count = 1 then map (watch cells.(first)) ~f:(fun b -> reduce b k (fun () -> assert false))
+    if count = 1 then leaf first
     else (
       let half = count/2 in
-      let a = fixed cells k first half in
-      let b = fixed cells k (first+half) (count-half) in
+      let a = fixed_tree leaf first half in
+      let b = fixed_tree leaf (first+half) (count-half) in
       map2 a b ~f:(fun (x,p) (y,q) -> (x*q+y) land mask, (p*q) land mask)) in
   set_equal result (=);
   result
+
+let fixed cells k =
+  fixed_tree (fun i -> Standing.map (Standing.watch cells.(i))
+    ~f:(fun b -> reduce b k (fun () -> assert false)))
+
+let adapter data k w size edits trace =
+  let module B = Standing.Byte_blocks in
+  let batches = Array.init (Array.length edits/size) (fun i ->
+    Array.init size (fun j ->
+      let pos,v = edits.(i*size+j) in pos,Char.chr v)) in
+  set_mode (if trace then History else Timing);
+  let samples = Array.make (1+Array.length batches) (0,0) in
+  let start = now () in
+  let r = Standing.create ~clock:(Symbol.nat 0) in
+  let writer = Result.get_ok (B.create r ~data ~width:w) in
+  let leaves = B.leaves writer in
+  let g = Standing.group () in
+  (* The reduction only reads this view. No mutable alias escapes. *)
+  let leaf i = Standing.map leaves.(i) ~f:(fun s ->
+    reduce (Bytes.unsafe_of_string s) k (fun () -> assert false)) in
+  let obs = Standing.observe_local g (fixed_tree leaf 0 (Array.length leaves)) in
+  let first = Standing.value obs in
+  samples.(0) <- now () - start, fst first;
+  Array.iteri (fun i batch ->
+    let t = now () in
+    Result.get_ok (B.publish writer batch);
+    Standing.stabilize g;
+    let answer = Standing.value obs in
+    samples.(i+1) <- now () - t, fst answer) batches;
+  if trace then print_endline (History.to_json (history ()))
+  else Array.iter (fun (ns,a) -> Printf.printf "%d,%d\n" ns a) samples
 
 let batches () =
   let mode = Sys.argv.(2) in
@@ -93,6 +124,9 @@ let batches () =
   let data = Bytes.of_string (In_channel.input_all stdin) in
   let n = Bytes.length data in
   assert (k < 2 && n mod w = 0 && Array.length edits mod size = 0);
+  if mode = "adapter" || mode = "trace" then
+    adapter (Bytes.to_string data) k w size edits (mode = "trace")
+  else (
   set_mode Timing;
   let block j = Bytes.sub data (j*w) w in
   let start = now () in
@@ -139,6 +173,6 @@ let batches () =
       done);
     let answer = demand step in
     now () - t, fst answer) in
-  Array.iter (fun (ns,a) -> Printf.printf "%d,%d\n" ns a) samples
+  Array.iter (fun (ns,a) -> Printf.printf "%d,%d\n" ns a) samples)
 
 let () = if Sys.argv.(1) = "--batch" then batches () else single ()

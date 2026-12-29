@@ -73,3 +73,15 @@ val evaluations : region -> int
     in order, including those signaled by earlier steps. *)
 val loop : group -> name:Symbol.t -> ?k:int -> (Symbol.t * 'x) array ->
   init:'s -> ('s Engine.cell -> Symbol.t -> 'x -> 's) -> unit observer
+
+(** Fixed byte sequences with private editable inputs. Publication validates
+    all positions first, then submits one snapshot per touched block.
+    Reads can settle pending work. No rollback on engine failure. *)
+module Byte_blocks : sig
+  type writer
+  type layout_error = Empty | Invalid_width
+  type publish_error = Invalid_index of int | Unsealed
+  val create : region -> data:string -> width:int -> (writer, layout_error) result
+  val leaves : writer -> string t array
+  val publish : writer -> (int * char) array -> (unit, publish_error) result
+end

@@ -131,6 +131,8 @@ type engine = {
   mutable versions : int SM.t;  (** (history) each name's newest version, by its meta-time *)
   mutable baselines : (int * (History.node_id * string * value option) SM.t) SM.t;
   mutable checkpoints : History.checkpoint list;
+  mutable standing_count : int;
+  mutable standing_log : (int * int * History.standing_action) list;
   mutable h_events : (int * History.event) list;  (** (history) newest first *)
   mutable h_nodes : (int * History.node_id * History.node) list;
   mutable h_edges : (int * int * History.edge) list;
@@ -149,6 +151,7 @@ let fresh () =
     history_on = !mode = History;
     versions = SM.empty;
     baselines = SM.empty; checkpoints = [];
+    standing_count = 0; standing_log = [];
     h_events = [];
     h_nodes = [];
     h_edges = [];
@@ -392,7 +395,7 @@ let history_mode () = !e.history_on
 
 (** The history so far (empty in performance mode), in order. *)
 let history () : History.t =
-  { checkpoints = Stdlib.List.rev !e.checkpoints; events = Stdlib.List.rev !e.h_events; nodes = Stdlib.List.rev !e.h_nodes; edges = Stdlib.List.rev !e.h_edges }
+  { standing = Stdlib.List.rev !e.standing_log; checkpoints = Stdlib.List.rev !e.checkpoints; events = Stdlib.List.rev !e.h_events; nodes = Stdlib.List.rev !e.h_nodes; edges = Stdlib.List.rev !e.h_edges }
 
 (* ---- the history (each a no-op in performance mode) *)
 
