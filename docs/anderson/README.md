@@ -30,5 +30,5 @@ Base 890bdee9f8189df3f8e7c8af823abf0bcbe93f20, OCaml 5.4.1 (64-bit), Dune 3.25.0
 dune build --profile release bench/anderson/main.exe
 taskset -c 2 python3 docs/anderson/run.py _build/default/bench/anderson/main.exe
 cd docs/anderson
-python3 plot.py OCaml
+python3 plot.py
 ```
