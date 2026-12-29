@@ -67,6 +67,12 @@ jobs:
         run: |
           opam install -y dune
           cd self && opam exec -- dune build experiments/
+      - name: Check the v10 binding-view histories
+        run: |
+          views=consensus/experiments/binding-views
+          bin="$RUNNER_TEMP/binding-views"
+          opam exec -- bash "$views/build.sh" self - "$bin"
+          python3 "$views/agreement.py" --ocaml "$bin/ml" --oracle "$bin/oracle"
       - name: Against the standard
         run: python3 consensus/tools/run.py --standard --out out --ocaml self/_build/default/experiments/consensus.exe
       - name: The report
