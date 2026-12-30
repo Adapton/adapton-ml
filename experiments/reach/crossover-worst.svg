@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" width="960" height="660">
+<title>Cumulative time over 16 edits, worst workload</title>
+<style>
+svg { --paper:#ffffff; --ink:#1f2328; --line:#e3e0d8; }
+@media (prefers-color-scheme:dark) { svg { --paper:#0d1117; --ink:#e6edf3; --line:#30363d; } }
+text { font:15px system-ui,sans-serif; fill:var(--ink) } .grid { stroke:var(--line) } .axis { stroke:var(--ink) }
+</style>
+<rect width="960" height="660" fill="var(--paper)"/>
+<path stroke="#c2410c" stroke-width="3" stroke-dasharray="9 6" d="M20 24h30"/><text x="56" y="29">naive</text>
+<path stroke="#b7791f" stroke-width="3" stroke-dasharray="3 4" d="M160 24h30"/><text x="196" y="29">indexed</text>
+<path stroke="#3874d6" stroke-width="3" d="M300 24h30"/><text x="336" y="29">adapton</text>
+<path stroke="#173a80" stroke-width="3" d="M440 24h30"/><text x="476" y="29">standing</text>
+<text x="940" y="29" text-anchor="end">cumulative ms vs edits, K=16, median of 5</text>
+<text x="70" y="60" style="font-weight:600">16x16, tile 16</text>
+<path class="grid" d="M70 300.0h380"/><text x="64" y="305.0" text-anchor="end">0</text>
+<path class="grid" d="M70 245.0h380"/><text x="64" y="250.0" text-anchor="end">0.0961</text>
+<path class="grid" d="M70 190.0h380"/><text x="64" y="195.0" text-anchor="end">0.192</text>
+<path class="grid" d="M70 135.0h380"/><text x="64" y="140.0" text-anchor="end">0.288</text>
+<path class="grid" d="M70 80.0h380"/><text x="64" y="85.0" text-anchor="end">0.385</text>
+<path class="axis" fill="none" d="M70 80V300H450"/>
+<text x="70.0" y="320" text-anchor="middle">0</text>
+<text x="165.0" y="320" text-anchor="middle">4</text>
+<text x="260.0" y="320" text-anchor="middle">8</text>
+<text x="355.0" y="320" text-anchor="middle">12</text>
+<text x="450.0" y="320" text-anchor="middle">16</text>
+<polyline fill="none" stroke="#c2410c" stroke-width="2.5" stroke-dasharray="9 6" points="70.0,240.5 93.8,69.0 117.5,69.0 141.2,69.0 165.0,69.0 188.8,69.0 212.5,69.0 236.2,69.0 260.0,69.0 283.8,69.0 307.5,69.0 331.2,69.0 355.0,69.0 378.8,69.0 402.5,69.0 426.2,69.0 450.0,69.0"/>
+<polyline fill="none" stroke="#b7791f" stroke-width="2.5" stroke-dasharray="3 4" points="70.0,298.2 93.8,295.9 117.5,294.8 141.2,293.0 165.0,291.9 188.8,290.3 212.5,289.1 236.2,287.3 260.0,286.1 283.8,284.4 307.5,283.4 331.2,281.7 355.0,280.6 378.8,278.8 402.5,277.7 426.2,276.1 450.0,275.0"/>
+<polyline fill="none" stroke="#3874d6" stroke-width="2.5" points="70.0,259.4 93.8,248.5 117.5,238.1 141.2,228.4 165.0,218.2 188.8,208.4 212.5,198.1 236.2,188.4 260.0,178.8 283.8,169.1 307.5,158.9 331.2,149.0 355.0,139.4 378.8,129.7 402.5,120.0 426.2,110.4 450.0,100.0"/>
+<polyline fill="none" stroke="#173a80" stroke-width="2.5" points="70.0,285.1 93.8,281.2 117.5,277.2 141.2,273.7 165.0,269.7 188.8,265.8 212.5,262.4 236.2,258.4 260.0,254.5 283.8,250.5 307.5,246.6 331.2,242.6 355.0,239.1 378.8,235.1 402.5,231.6 426.2,227.6 450.0,224.1"/>
+<text x="450" y="74" text-anchor="end" fill="#c2410c">naive off scale: 4.16 ms</text>
+<text x="540" y="60" style="font-weight:600">32x32, tile 16</text>
+<path class="grid" d="M540 300.0h380"/><text x="534" y="305.0" text-anchor="end">0</text>
+<path class="grid" d="M540 245.0h380"/><text x="534" y="250.0" text-anchor="end">0.189</text>
+<path class="grid" d="M540 190.0h380"/><text x="534" y="195.0" text-anchor="end">0.377</text>
+<path class="grid" d="M540 135.0h380"/><text x="534" y="140.0" text-anchor="end">0.566</text>
+<path class="grid" d="M540 80.0h380"/><text x="534" y="85.0" text-anchor="end">0.755</text>
+<path class="axis" fill="none" d="M540 80V300H920"/>
+<text x="540.0" y="320" text-anchor="middle">0</text>
+<text x="635.0" y="320" text-anchor="middle">4</text>
+<text x="730.0" y="320" text-anchor="middle">8</text>
+<text x="825.0" y="320" text-anchor="middle">12</text>
+<text x="920.0" y="320" text-anchor="middle">16</text>
+<polyline fill="none" stroke="#c2410c" stroke-width="2.5" stroke-dasharray="9 6" points="540.0,69.0 563.8,69.0 587.5,69.0 611.2,69.0 635.0,69.0 658.8,69.0 682.5,69.0 706.2,69.0 730.0,69.0 753.8,69.0 777.5,69.0 801.2,69.0 825.0,69.0 848.8,69.0 872.5,69.0 896.2,69.0 920.0,69.0"/>
+<polyline fill="none" stroke="#b7791f" stroke-width="2.5" stroke-dasharray="3 4" points="540.0,295.9 563.8,289.2 587.5,286.2 611.2,282.2 635.0,279.6 658.8,276.0 682.5,273.4 706.2,269.6 730.0,267.3 753.8,263.5 777.5,260.9 801.2,257.1 825.0,254.8 848.8,251.0 872.5,248.6 896.2,244.9 920.0,242.5"/>
+<polyline fill="none" stroke="#3874d6" stroke-width="2.5" points="540.0,210.6 563.8,201.9 587.5,195.0 611.2,188.3 635.0,181.6 658.8,174.5 682.5,167.5 706.2,160.8 730.0,154.1 753.8,147.4 777.5,140.6 801.2,133.9 825.0,127.2 848.8,120.5 872.5,113.5 896.2,106.7 920.0,100.0"/>
+<polyline fill="none" stroke="#173a80" stroke-width="2.5" points="540.0,265.9 563.8,262.4 587.5,259.2 611.2,256.3 635.0,253.4 658.8,250.5 682.5,247.5 706.2,244.6 730.0,241.7 753.8,238.8 777.5,235.9 801.2,233.0 825.0,230.1 848.8,227.2 872.5,224.3 896.2,221.4 920.0,218.4"/>
+<text x="920" y="74" text-anchor="end" fill="#c2410c">naive off scale: 74.1 ms</text>
+<text x="70" y="360" style="font-weight:600">64x64, tile 16</text>
+<path class="grid" d="M70 600.0h380"/><text x="64" y="605.0" text-anchor="end">0</text>
+<path class="grid" d="M70 545.0h380"/><text x="64" y="550.0" text-anchor="end">0.757</text>
+<path class="grid" d="M70 490.0h380"/><text x="64" y="495.0" text-anchor="end">1.51</text>
+<path class="grid" d="M70 435.0h380"/><text x="64" y="440.0" text-anchor="end">2.27</text>
+<path class="grid" d="M70 380.0h380"/><text x="64" y="385.0" text-anchor="end">3.03</text>
+<path class="axis" fill="none" d="M70 380V600H450"/>
+<text x="70.0" y="620" text-anchor="middle">0</text>
+<text x="165.0" y="620" text-anchor="middle">4</text>
+<text x="260.0" y="620" text-anchor="middle">8</text>
+<text x="355.0" y="620" text-anchor="middle">12</text>
+<text x="450.0" y="620" text-anchor="middle">16</text>
+<polyline fill="none" stroke="#c2410c" stroke-width="2.5" stroke-dasharray="9 6" points="70.0,369.0 93.8,369.0 117.5,369.0 141.2,369.0 165.0,369.0 188.8,369.0 212.5,369.0 236.2,369.0 260.0,369.0 283.8,369.0 307.5,369.0 331.2,369.0 355.0,369.0 378.8,369.0 402.5,369.0 426.2,369.0 450.0,369.0"/>
+<polyline fill="none" stroke="#b7791f" stroke-width="2.5" stroke-dasharray="3 4" points="70.0,596.2 93.8,589.4 117.5,585.8 141.2,580.5 165.0,577.8 188.8,573.3 212.5,569.1 236.2,564.0 260.0,559.7 283.8,554.2 307.5,550.1 331.2,544.5 355.0,540.4 378.8,534.9 402.5,530.9 426.2,525.3 450.0,519.2"/>
+<polyline fill="none" stroke="#3874d6" stroke-width="2.5" points="70.0,502.2 93.8,497.4 117.5,493.5 141.2,489.8 165.0,486.1 188.8,482.3 212.5,478.6 236.2,474.9 260.0,471.1 283.8,467.4 307.5,423.0 331.2,418.8 355.0,415.0 378.8,411.3 402.5,407.6 426.2,403.8 450.0,400.0"/>
+<polyline fill="none" stroke="#173a80" stroke-width="2.5" points="70.0,565.4 93.8,562.9 117.5,512.5 141.2,510.3 165.0,508.2 188.8,506.2 212.5,504.1 236.2,502.1 260.0,500.1 283.8,498.1 307.5,496.1 331.2,494.2 355.0,492.2 378.8,490.4 402.5,488.5 426.2,486.5 450.0,484.5"/>
+<text x="450" y="374" text-anchor="end" fill="#c2410c">naive off scale: 1.19e+03 ms</text>
+<text x="540" y="360" style="font-weight:600">128x128, tile 16</text>
+<path class="grid" d="M540 600.0h380"/><text x="534" y="605.0" text-anchor="end">0</text>
+<path class="grid" d="M540 545.0h380"/><text x="534" y="550.0" text-anchor="end">3.27</text>
+<path class="grid" d="M540 490.0h380"/><text x="534" y="495.0" text-anchor="end">6.53</text>
+<path class="grid" d="M540 435.0h380"/><text x="534" y="440.0" text-anchor="end">9.8</text>
+<path class="grid" d="M540 380.0h380"/><text x="534" y="385.0" text-anchor="end">13.1</text>
+<path class="axis" fill="none" d="M540 380V600H920"/>
+<text x="540.0" y="620" text-anchor="middle">0</text>
+<text x="635.0" y="620" text-anchor="middle">4</text>
+<text x="730.0" y="620" text-anchor="middle">8</text>
+<text x="825.0" y="620" text-anchor="middle">12</text>
+<text x="920.0" y="620" text-anchor="middle">16</text>
+<polyline fill="none" stroke="#c2410c" stroke-width="2.5" stroke-dasharray="9 6" points="540.0,369.0 563.8,369.0 587.5,369.0 611.2,369.0 635.0,369.0 658.8,369.0 682.5,369.0 706.2,369.0 730.0,369.0 753.8,369.0 777.5,369.0 801.2,369.0 825.0,369.0 848.8,369.0 872.5,369.0 896.2,369.0 920.0,369.0"/>
+<polyline fill="none" stroke="#b7791f" stroke-width="2.5" stroke-dasharray="3 4" points="540.0,596.3 563.8,588.6 587.5,583.5 611.2,575.8 635.0,570.5 658.8,562.7 682.5,557.7 706.2,549.8 730.0,544.8 753.8,537.0 777.5,532.1 801.2,524.4 825.0,519.2 848.8,511.7 872.5,506.5 896.2,498.6 920.0,493.4"/>
+<polyline fill="none" stroke="#3874d6" stroke-width="2.5" points="540.0,454.9 563.8,450.7 587.5,447.3 611.2,443.9 635.0,440.7 658.8,437.5 682.5,434.1 706.2,430.8 730.0,427.6 753.8,424.5 777.5,421.3 801.2,418.1 825.0,414.8 848.8,411.6 872.5,408.5 896.2,403.3 920.0,400.0"/>
+<polyline fill="none" stroke="#173a80" stroke-width="2.5" points="540.0,526.7 563.8,524.3 587.5,522.3 611.2,514.7 635.0,512.8 658.8,510.8 682.5,509.1 706.2,507.3 730.0,505.6 753.8,503.9 777.5,502.2 801.2,500.5 825.0,498.7 848.8,496.9 872.5,495.2 896.2,493.5 920.0,491.8"/>
+<text x="920" y="374" text-anchor="end" fill="#c2410c">naive off scale: 2.02e+04 ms</text>
+</svg>

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420">
+<title>Adapton counts per edit, worst workload</title>
+<style>
+svg { --paper:#ffffff; --ink:#1f2328; --line:#e3e0d8; }
+@media (prefers-color-scheme:dark) { svg { --paper:#0d1117; --ink:#e6edf3; --line:#30363d; } }
+text { font:15px system-ui,sans-serif; fill:var(--ink) } .grid { stroke:var(--line) } .axis { stroke:var(--ink) }
+</style>
+<rect width="960" height="420" fill="var(--paper)"/>
+<rect x="20" y="14" width="16" height="16" fill="#3874d6"/><text x="42" y="28">reevaluated</text>
+<rect x="230" y="14" width="16" height="16" fill="#82b9ef"/><text x="252" y="28">created (misses)</text>
+<rect x="440" y="14" width="16" height="16" fill="#d97706"/><text x="462" y="28">dirtied (edge signals)</text>
+<rect x="650" y="14" width="16" height="16" fill="#9ca3af"/><text x="672" y="28">clean (reuses)</text>
+<path class="grid" d="M90 360.0h820"/><text x="84" y="365.0" text-anchor="end">0</text>
+<path class="grid" d="M90 285.0h820"/><text x="84" y="290.0" text-anchor="end">141.9</text>
+<path class="grid" d="M90 210.0h820"/><text x="84" y="215.0" text-anchor="end">283.8</text>
+<path class="grid" d="M90 135.0h820"/><text x="84" y="140.0" text-anchor="end">425.7</text>
+<path class="grid" d="M90 60.0h820"/><text x="84" y="65.0" text-anchor="end">567.6</text>
+<text transform="translate(22 210.0) rotate(-90)" text-anchor="middle">mean count per edit (K=16)</text>
+<rect x="141.2" y="357.9" width="102.5" height="2.1" fill="#3874d6"><title>16x16 reevaluations: 4.0</title></rect>
+<rect x="141.2" y="357.9" width="102.5" height="0.0" fill="#82b9ef"><title>16x16 misses: 0.0</title></rect>
+<rect x="141.2" y="355.2" width="102.5" height="2.6" fill="#d97706"><title>16x16 signals: 5.0</title></rect>
+<rect x="141.2" y="353.1" width="102.5" height="2.1" fill="#9ca3af"><title>16x16 reuses: 4.0</title></rect>
+<text x="192.5" y="382" text-anchor="middle">16x16 (256 squares)</text>
+<text x="192.5" y="347.1" text-anchor="middle">13</text>
+<rect x="346.2" y="355.8" width="102.5" height="4.2" fill="#3874d6"><title>32x32 reevaluations: 8.0</title></rect>
+<rect x="346.2" y="355.8" width="102.5" height="0.0" fill="#82b9ef"><title>32x32 misses: 0.0</title></rect>
+<rect x="346.2" y="350.0" width="102.5" height="5.8" fill="#d97706"><title>32x32 signals: 11.0</title></rect>
+<rect x="346.2" y="341.0" width="102.5" height="9.0" fill="#9ca3af"><title>32x32 reuses: 17.0</title></rect>
+<text x="397.5" y="382" text-anchor="middle">32x32 (1024 squares)</text>
+<text x="397.5" y="335.0" text-anchor="middle">36</text>
+<rect x="551.2" y="346.3" width="102.5" height="13.7" fill="#3874d6"><title>64x64 reevaluations: 26.0</title></rect>
+<rect x="551.2" y="346.3" width="102.5" height="0.0" fill="#82b9ef"><title>64x64 misses: 0.0</title></rect>
+<rect x="551.2" y="327.8" width="102.5" height="18.5" fill="#d97706"><title>64x64 signals: 35.0</title></rect>
+<rect x="551.2" y="290.2" width="102.5" height="37.5" fill="#9ca3af"><title>64x64 reuses: 71.0</title></rect>
+<text x="602.5" y="382" text-anchor="middle">64x64 (4096 squares)</text>
+<text x="602.5" y="284.2" text-anchor="middle">132</text>
+<rect x="756.2" y="308.2" width="102.5" height="51.8" fill="#3874d6"><title>128x128 reevaluations: 98.0</title></rect>
+<rect x="756.2" y="308.2" width="102.5" height="0.0" fill="#82b9ef"><title>128x128 misses: 0.0</title></rect>
+<rect x="756.2" y="239.0" width="102.5" height="69.2" fill="#d97706"><title>128x128 signals: 131.0</title></rect>
+<rect x="756.2" y="87.3" width="102.5" height="151.7" fill="#9ca3af"><title>128x128 reuses: 287.0</title></rect>
+<text x="807.5" y="382" text-anchor="middle">128x128 (16384 squares)</text>
+<text x="807.5" y="81.3" text-anchor="middle">516</text>
+<path class="axis" fill="none" d="M90 60V360H910"/></svg>
