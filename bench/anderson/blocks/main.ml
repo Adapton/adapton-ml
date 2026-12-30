@@ -120,8 +120,24 @@ let batches () =
   let mode = Sys.argv.(2) in
   let arg i = int_of_string Sys.argv.(i) in
   let k = arg 3 and w = arg 4 and size = arg 5 in
-  let edits = Array.init ((Array.length Sys.argv - 6)/2) (fun i -> arg (6+2*i), arg (7+2*i)) in
-  let data = Bytes.of_string (In_channel.input_all stdin) in
+  let raw = In_channel.input_all stdin in
+  (* Avoid argv limits. Each little-endian word packs a 24-bit position
+     above the replacement byte. Decode and validate outside timing. *)
+  let mode,edits,data =
+    if String.starts_with ~prefix:"session-" mode then (
+      let n = arg 6 in
+      let bytes = String.length raw - n in
+      if k<>0 || n<=0 || n>1 lsl 24 || w<=0 || n mod w<>0 || size<=0 ||
+         bytes<0 || bytes mod 4<>0 || bytes/4 mod size<>0 then invalid_arg "layout";
+      let edits = Array.init (bytes/4) (fun i ->
+        let x = Int32.to_int (String.get_int32_le raw (n+4*i)) in
+        let pos = (x lsr 8) land 0xffffff in
+        if pos >= n then invalid_arg "position";
+        pos,x land 255) in
+      String.sub mode 8 (String.length mode-8), edits, Bytes.of_string (String.sub raw 0 n))
+    else
+      mode, Array.init ((Array.length Sys.argv - 6)/2) (fun i -> arg (6+2*i), arg (7+2*i)),
+      Bytes.of_string raw in
   let n = Bytes.length data in
   if String.starts_with ~prefix:"select-" mode then
     Demand.selective reduce (String.sub mode 7 (String.length mode - 7)) k w size edits data
@@ -132,8 +148,9 @@ let batches () =
     adapter (Bytes.to_string data) k w size edits (mode = "trace")
   else (
   set_mode Timing;
-  let block j = Bytes.sub data (j*w) w in
   let start = now () in
+  let mode,data = if mode="copy-buffered" then "buffered",Bytes.copy data else mode,data in
+  let block j = Bytes.sub data (j*w) w in
   let write, demand =
     match mode with
     | "fresh" -> ignore, (fun _ -> reduce data k (fun () -> assert false))
