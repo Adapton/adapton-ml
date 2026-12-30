@@ -21,6 +21,8 @@ jobs:
           ocaml-compiler: ${{ matrix.ocaml }}
       - run: opam install . --deps-only --with-test
       - run: opam exec -- dune build
+      - name: Replay local Anderson benchmark histories
+        run: opam exec -- python3 -B docs/anderson/ci.py
       - name: Check generated metadata and run the README examples
         run: |
           git diff --exit-code -- adapton.opam
