@@ -1,0 +1,5 @@
+(copy_files ../clock_ns.c)
+(executable
+ (name main)
+ (libraries adapton)
+ (foreign_stubs (language c) (names clock_ns)))

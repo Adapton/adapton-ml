@@ -49,7 +49,15 @@ type edge = { source : node_id; target : node_id; action : action; meta_times : 
 type comparison = { before : node_id option; after : node_id option; kind : string; relation : string }
 type checkpoint = { event_count : int; previous : int option; root : node_id; comparisons : comparison list }
 
+(** Standing actions in call order, independent of engine event numbering. *)
+type standing_action =
+  | Block_create of int * int * int
+  | Block_publish of int * int list * int list * int list
+  | Block_reject of int * int option
+  | Stabilize | Value | Read
+
 type t = {
+  standing : (int * int * standing_action) list;
   checkpoints : checkpoint list;
   events : (int * event) list;  (** (meta-time, event), in order *)
   nodes : (int * node_id * node) list;  (** (meta-time, version, node as it stood), in order *)
@@ -172,6 +180,20 @@ let checkpoint_json c =
 
 (** The whole history in Fumola's JSON: [{ "events": [...], "nodes": [...], "edges": [...] }], as IntoJSON's
     fromEvents, fromNodeHistoryItems and fromEdgeHistoryItems write each part. *)
+let standing_json (meta,region,action) =
+  let ints a = array string_of_int a in
+  let fields = match action with
+    | Block_create (w,n,b) ->
+      Printf.sprintf {|"op":"create","writer":%d,"length":%d,"width":%d|} w n b
+    | Block_publish (w,p,b,u) ->
+      Printf.sprintf {|"op":"publish","writer":%d,"positions":%s,"blocks":%s,"unchanged":%s|} w (ints p) (ints b) (ints u)
+    | Block_reject (w,Some i) -> Printf.sprintf {|"op":"reject","writer":%d,"index":%d|} w i
+    | Block_reject (w,None) -> Printf.sprintf {|"op":"reject","writer":%d,"reason":"unsealed"|} w
+    | Stabilize -> {|"op":"stabilize"|}
+    | Value -> {|"op":"value"|}
+    | Read -> {|"op":"read"|} in
+  Printf.sprintf {|{"metaTime":%d,"region":%d,%s}|} meta region fields
+
 let to_json (h : t) =
   Printf.sprintf "{ \"events\": \n%s\n,\n\"nodes\": \n%s\n,\n\"edges\": \n%s%s\n\n}" (array event_json h.events)
     (array
@@ -180,4 +202,5 @@ let to_json (h : t) =
     (array
        (fun (m, id, e) -> Printf.sprintf "{ \"metaTime\":%d, \"edgeId\": %s, \"edge\": %s}" m (edge_id_json id) (edge_json e))
        h.edges)
-    (match h.checkpoints with [] -> "" | cs -> {|,"checkpoints":|} ^ array checkpoint_json cs)
+    ((match h.standing with [] -> "" | rows -> {|,"standing":|} ^ array standing_json rows) ^
+    match h.checkpoints with [] -> "" | cs -> {|,"checkpoints":|} ^ array checkpoint_json cs)

@@ -3,6 +3,7 @@
 type boundary = Export | Local | Listening
 
 type region = {
+  mutable history_id : int;
   engine : Engine.engine;
   clock : int Engine.cell;
   mutable boundary : boundary;
@@ -39,6 +40,12 @@ type 'a observer = {
   detach : unit -> unit; mutable live : bool
 }
 
+let record r action =
+  if r.history_id <> 0 then (
+    let e = r.engine in
+    e.standing_count <- e.standing_count + 1;
+    e.standing_log <- (e.meta,r.history_id,action) :: e.standing_log)
+
 let check r =
   if r.engine != !Engine.e || r.broken || r.running then
     invalid_arg "Standing: wrong engine, failed or reentrant region"
@@ -50,7 +57,7 @@ let editor r =
 let create ~clock =
   let engine = !Engine.e in
   if engine.stack <> [] then invalid_arg "Standing.create inside a thunk";
-  {engine; clock=Engine.cell clock 0; boundary=Export; epoch=0; sealed=false; running=false;
+  {history_id=0; engine; clock=Engine.cell clock 0; boundary=Export; epoch=0; sealed=false; running=false;
    broken=false; buckets=[||]; buffer=[||]; used=0; dense=true; high=(-1); ready=[||]; sources=[]; count=0}
 
 (* One bit per height. Every parent has a strictly higher rank, so while
@@ -250,6 +257,7 @@ let settle_checked r result =
 
 let settle r result =
   check r;
+  record r History.Read;
   settle_checked r result
 
 (* Register each parent once, even when map2 or all repeats a child.
@@ -325,10 +333,14 @@ let outside g =
   if g.state != !Engine.e || g.state.stack <> [] then
     invalid_arg "Standing: observation requires the original editor"
 
-let register group read detach =
+let register ?region group read detach =
   outside group;
-  let demand () = ignore (read ()) in
-  (try demand () with exn -> detach (); raise exn);
+  let demand () =
+    Option.iter (fun r -> record r History.Stabilize) region;
+    ignore (read ()) in
+  (try ignore (read ()) with exn -> detach (); raise exn);
+  let read = match region with None -> read
+    | Some r -> (fun () -> record r History.Value; read ()) in
   group.roots <- demand :: group.roots;
   {group; read; demand; detach; live=true}
 
@@ -343,7 +355,7 @@ let observe_local group result =
   let read () =
     check r;
     if r.high < 0 && r.used = 0 then cached result else settle_checked r result in
-  register group read ignore
+  register ?region:(if r.history_id = 0 then None else Some r) group read ignore
 
 (* Fuse the export into each ordinary reader. Each gets its own clock
    edge. A single put signals all readers, including those that wait
@@ -353,6 +365,7 @@ let observe_reader group result =
   let r = result.job.region in
   let read () =
     check r;
+    record r History.Read;
     r.boundary <- Listening;
     if r.high < 0 && r.used = 0 then (
       ignore (Engine.get r.clock);
@@ -440,3 +453,71 @@ let loop group ~name ?(k=0) items ~init f =
     H.add readers (Engine.thunk_name step) (enqueue i)) steps;
   state.standing <- Some readers;
   register group demand detach
+
+module Byte_blocks = struct
+  type layout_error = Empty | Invalid_width
+  type publish_error = Invalid_index of int | Unsealed
+  type writer = {
+    owner: region; data: bytes; width: int; inputs: string input array;
+    seen: bool array; touched: int array; id: int
+  }
+
+  let create owner ~data ~width =
+    let length = String.length data in
+    if length = 0 then Error Empty
+    else if width <= 0 then Error Invalid_width
+    else (
+      editor owner;
+      if owner.sealed then invalid_arg "Byte_blocks.create after seal";
+      let count = 1 + (length-1)/width in
+      let inputs = Array.init count (fun j ->
+        let lo = j*width in
+        input owner (String.sub data lo (min width (length-lo)))) in
+      let id = if owner.engine.history_on then owner.engine.standing_count+1 else 0 in
+      if id <> 0 then (
+        if owner.history_id = 0 then owner.history_id <- id;
+        record owner (History.Block_create (id,length,width)));
+      Ok {owner; data=Bytes.of_string data; width; inputs; id;
+          seen=Array.make count false; touched=Array.make count 0})
+
+  let leaves w = Array.map watch w.inputs
+
+  let publish w edits =
+    editor w.owner;
+    let n = Bytes.length w.data in
+    let rec invalid i =
+      if i = Array.length edits then None
+      else let pos,_ = edits.(i) in
+        if pos < 0 || pos >= n then Some pos else invalid (i+1) in
+    if not w.owner.sealed then (
+      if w.id <> 0 then record w.owner (History.Block_reject (w.id,None));
+      Error Unsealed)
+    else match invalid 0 with
+    | Some pos ->
+      if w.id <> 0 then record w.owner (History.Block_reject (w.id,Some pos));
+      Error (Invalid_index pos)
+    | None ->
+      let count = ref 0 in
+      Array.iter (fun (pos,v) ->
+        let j = pos / w.width in
+        if not w.seen.(j) then (
+          w.seen.(j) <- true;
+          w.touched.(!count) <- j;
+          incr count);
+        Bytes.set w.data pos v) edits;
+      let unchanged = ref [] in
+      for i = 0 to !count - 1 do
+        let j = w.touched.(i) in
+        let lo = j*w.width in
+        let block = Bytes.sub_string w.data lo (min w.width (n-lo)) in
+        if w.id <> 0 && block = !(w.inputs.(j).pending) then unchanged := j :: !unchanged;
+        set w.inputs.(j) block;
+        w.seen.(j) <- false
+      done;
+      if w.id <> 0 then (
+        let positions = Array.map fst edits in
+        let blocks = Array.to_list (Array.sub w.touched 0 !count) in
+        record w.owner (History.Block_publish
+          (w.id,Array.to_list positions,blocks,Stdlib.List.rev !unchanged)));
+      Ok ()
+end

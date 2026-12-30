@@ -1,0 +1,4 @@
+(executable
+ (name main)
+ (libraries adapton)
+ (foreign_stubs (language c) (names clock_ns)))
