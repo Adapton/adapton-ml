@@ -123,7 +123,9 @@ let batches () =
   let edits = Array.init ((Array.length Sys.argv - 6)/2) (fun i -> arg (6+2*i), arg (7+2*i)) in
   let data = Bytes.of_string (In_channel.input_all stdin) in
   let n = Bytes.length data in
-  assert (k < 2 && n mod w = 0 && Array.length edits mod size = 0);
+  if String.starts_with ~prefix:"demand-" mode then
+    Demand.run reduce (String.sub mode 7 (String.length mode - 7)) k w size edits data
+  else (
   if mode = "adapter" || mode = "trace" then
     adapter (Bytes.to_string data) k w size edits (mode = "trace")
   else (
@@ -173,6 +175,6 @@ let batches () =
       done);
     let answer = demand step in
     now () - t, fst answer) in
-  Array.iter (fun (ns,a) -> Printf.printf "%d,%d\n" ns a) samples)
+  Array.iter (fun (ns,a) -> Printf.printf "%d,%d\n" ns a) samples))
 
 let () = if Sys.argv.(1) = "--batch" then batches () else single ()
