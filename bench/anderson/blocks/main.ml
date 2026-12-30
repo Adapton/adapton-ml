@@ -123,7 +123,9 @@ let batches () =
   let edits = Array.init ((Array.length Sys.argv - 6)/2) (fun i -> arg (6+2*i), arg (7+2*i)) in
   let data = Bytes.of_string (In_channel.input_all stdin) in
   let n = Bytes.length data in
-  if String.starts_with ~prefix:"demand-" mode then
+  if String.starts_with ~prefix:"select-" mode then
+    Demand.selective reduce (String.sub mode 7 (String.length mode - 7)) k w size edits data
+  else if String.starts_with ~prefix:"demand-" mode then
     Demand.run reduce (String.sub mode 7 (String.length mode - 7)) k w size edits data
   else (
   if mode = "adapter" || mode = "trace" then
