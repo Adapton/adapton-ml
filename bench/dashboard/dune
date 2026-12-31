@@ -1,4 +1,5 @@
 (install
  (package adapton-bench)
  (section bin)
- (files (replay.py as adapton-bench-replay-ocaml)))
+ (files (mergesort45.py as adapton-bench-mergesort-ocaml)
+        (replay.py as adapton-bench-replay-ocaml)))

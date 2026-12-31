@@ -91,7 +91,7 @@ def main():
     cli.add_argument("--note", default="", help="Record revision, compiler, power profile and load")
     args = cli.parse_args()
     manifest = json.loads(CASES)
-    folder = args.bin_dir or Path(sys.argv[0]).resolve().parent
+    folder = args.bin_dir or Path(sys.argv[0]).absolute().parent
     selected = [c for c in manifest["cases"] if (not args.case or c["id"] == args.case)
                 and (not args.size or c["size"] == args.size)]
     if not selected:

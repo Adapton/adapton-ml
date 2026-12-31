@@ -99,10 +99,11 @@ let limited_prefix (c:int chunk_list) rank limit =
  let tree,_,rest=limited(force cl.next,first.out,None,(rank-first.count,limit)) in
  if rest=0 then Some tree else None
 end
-let n=100000
+let n=if Array.length Sys.argv>5 then int_of_string Sys.argv.(5) else 100000
 let seed=int_of_string Sys.argv.(1)
 let fraction=match Sys.argv.(2) with "first"->0 | s->int_of_string s
-let k=if fraction=0 then 10 else 9
+let k=if Array.length Sys.argv>6 then int_of_string Sys.argv.(6) else if fraction=0 then 10 else 9
+let ()=if n<10000 || n>1000000 || k<8 || k>11 || not (Stdlib.List.mem fraction [0;10;25;50;100]) then invalid_arg "size, K or demand"
 let rank=max 1 (n*fraction/100)
 type leaf = {base:int LT.chunk; updates:(int * int) list}
 (* The list is newest first. A stable ordering preserves that priority

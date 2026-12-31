@@ -12,8 +12,27 @@ let packed=Array.mapi(fun i (_,x)->x*n+i) raw
 let cuts=Array.to_list (Array.mapi(fun i (s,_)->if LT.boundary k s then Some packed.(i) else None)raw)
  |> Stdlib.List.filter_map Fun.id |> Array.of_list
 let checking=Sys.argv.(4)="check"
+let lengths=checking && Array.length Sys.argv>6
+let ()=if lengths then Printf.eprintf "%d\n" (Array.length cuts + (if LT.boundary k (fst raw.(0)) then 0 else 1))
 let ()=set_mode Timing
 let gold=Array.copy packed
+(* Keep the sweep oracle independent of the merge tree. Each packed key
+   includes its unique input slot. Move just the edited key in sorted order. *)
+let order=if lengths then Array.copy packed else [||]
+let ()=if lengths then Array.sort Int.compare order
+let replace old value =
+ let lower x =
+  let lo=ref 0 and hi=ref n in
+  while !lo < !hi do
+   let m=(!lo + !hi)/2 in
+   if order.(m)<x then lo:=m+1 else hi:=m
+  done; !lo in
+ let src=lower old and pos=lower value in
+ if src=n || order.(src)<>old then failwith "missing oracle key";
+ let dst=if pos>src then pos-1 else pos in
+ if dst>src then Array.blit order (src+1) order src (dst-src)
+ else if dst<src then Array.blit order dst order (dst+1) (src-dst);
+ order.(dst)<-value
 let ()=Gc.full_major()
 let start=Mtime_clock.elapsed_ns ()
 let trial edit ask inspect =
@@ -23,10 +42,13 @@ let trial edit ask inspect =
   let answer=Sys.opaque_identity(ask())in
   ts.(i)<-Int64.sub(Mtime_clock.elapsed_ns())start;
   if checking then (
-   if i>0 then (let p,x=edits.(i-1) in gold.(p)<-x*n+p);
-   let all=Array.copy gold in Array.sort Int.compare all;
+   if i>0 then (let p,x=edits.(i-1) in
+    if lengths then replace gold.(p) (x*n+p);
+    gold.(p)<-x*n+p);
+   let all=if lengths then order else (let a=Array.copy gold in Array.sort Int.compare a; a) in
    let bound=Array.fold_left(fun b x->if x>all.(rank-1) then min x b else b)max_int cuts in
    let m=ref rank in while !m<n && all.(!m)<bound do incr m done;
+   if lengths then Printf.eprintf "%d\n" !m;
    if inspect answer<>Array.sub all 0 !m then failwith(Printf.sprintf "wrong prefix at step %d" i))
  done;
  Array.iter (Printf.printf "%Ld ") ts; print_newline ()
