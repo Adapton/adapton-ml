@@ -1,0 +1,38 @@
+(rule
+ (target reach.ml)
+ (deps ../../tools/datalog/reach.ml)
+ (action (with-stdout-to %{target} (progn (cat prefix.ml) (cat heap.ml) (cat %{deps})))))
+
+(executable
+ (name reach)
+ (modules reach)
+ (public_name adapton-bench-reach)
+ (package adapton-bench)
+ (optional)
+ (libraries adapton incremental mtime.clock.os))
+
+(rule
+ (target forest.ml)
+ (deps ../../tools/forest/forest.ml)
+ (action (with-stdout-to %{target} (progn (cat prefix.ml) (cat heap.ml) (cat %{deps})))))
+
+(executable
+ (name forest)
+ (modules forest)
+ (public_name adapton-bench-forest)
+ (package adapton-bench)
+ (optional)
+ (libraries adapton incremental mtime.clock.os))
+
+(rule
+ (target flip.ml)
+ (deps ../../tools/flip/flip.ml)
+ (action (with-stdout-to %{target} (progn (cat prefix.ml) (cat %{deps})))))
+
+(executable
+ (name flip)
+ (modules flip)
+ (public_name adapton-bench-flip)
+ (package adapton-bench)
+ (optional)
+ (libraries adapton incremental mtime.clock.os))

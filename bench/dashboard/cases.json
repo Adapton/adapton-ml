@@ -1,0 +1,1216 @@
+{
+  "port": "ocaml",
+  "reference": "https://adapton.github.io/adapton-reports/022/#refresh",
+  "cases": [
+    {
+      "id": "tabled-datalog-hidden",
+      "size": 100032,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-reach {mode} {client} hidden 521 5 {seed} 120",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.5,
+        "speedup": 30.16
+      }
+    },
+    {
+      "id": "tabled-datalog-hidden",
+      "size": 1000128,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-reach {mode} {client} hidden 5209 5 {seed} 120",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.43,
+        "speedup": 55.06
+      }
+    },
+    {
+      "id": "tabled-datalog-share",
+      "size": 100032,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-reach {mode} {client} share 521 5 {seed} 120",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.27,
+        "speedup": 21.86
+      }
+    },
+    {
+      "id": "tabled-datalog-share",
+      "size": 1000128,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-reach {mode} {client} share 5209 5 {seed} 120",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.28,
+        "speedup": 68.56
+      }
+    },
+    {
+      "id": "tabled-datalog-swap",
+      "size": 100032,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-reach {mode} {client} swap 521 5 {seed} 120",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.28,
+        "speedup": 94.35
+      }
+    },
+    {
+      "id": "tabled-datalog-swap",
+      "size": 1000128,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-reach {mode} {client} swap 5209 5 {seed} 120",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.28,
+        "speedup": 93.49
+      }
+    },
+    {
+      "id": "tabled-datalog-switch",
+      "size": 100032,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-reach {mode} {client} switch 521 5 {seed} 120",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.42,
+        "speedup": 62.84
+      }
+    },
+    {
+      "id": "tabled-datalog-switch",
+      "size": 1000128,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-reach {mode} {client} switch 5209 5 {seed} 120",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.42,
+        "speedup": 61.92
+      }
+    },
+    {
+      "id": "moving-forest-compact-k3",
+      "size": 100000,
+      "grade": "Well polished",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 root 3",
+      "fresh": "scan",
+      "repair": "compact",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 0,
+        "sustained": 0,
+        "startup": 0.94,
+        "speedup": 55.49
+      }
+    },
+    {
+      "id": "moving-forest-compact-k3",
+      "size": 1000000,
+      "grade": "Well polished",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 root 3",
+      "fresh": "scan",
+      "repair": "compact",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.09,
+        "speedup": 61.08
+      }
+    },
+    {
+      "id": "moving-forest-indexed-k3",
+      "size": 10000,
+      "grade": "Well polished",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 root 3",
+      "fresh": "scan",
+      "repair": "indexed",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 0,
+        "sustained": 0,
+        "startup": 0.94,
+        "speedup": 19.25
+      }
+    },
+    {
+      "id": "moving-forest-indexed-k3",
+      "size": 50000,
+      "grade": "Well polished",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 root 3",
+      "fresh": "scan",
+      "repair": "indexed",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 2,
+        "sustained": 2,
+        "startup": 1.98,
+        "speedup": 19.05
+      }
+    },
+    {
+      "id": "moving-forest-indexed-k3",
+      "size": 100000,
+      "grade": "Well polished",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 root 3",
+      "fresh": "scan",
+      "repair": "indexed",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 0,
+        "sustained": 0,
+        "startup": 0.9,
+        "speedup": 34.28
+      }
+    },
+    {
+      "id": "moving-forest-indexed-k3",
+      "size": 1000000,
+      "grade": "Well polished",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 root 3",
+      "fresh": "scan",
+      "repair": "indexed",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.09,
+        "speedup": 57.83
+      }
+    },
+    {
+      "id": "moving-forest-named-sites",
+      "size": 10000,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 linked 1",
+      "fresh": "scan",
+      "repair": "named",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 0,
+        "sustained": 0,
+        "startup": 0.72,
+        "speedup": 6.11
+      }
+    },
+    {
+      "id": "moving-forest-named-sites",
+      "size": 50000,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 linked 1",
+      "fresh": "scan",
+      "repair": "named",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 0,
+        "sustained": 0,
+        "startup": 0.83,
+        "speedup": 26.61
+      }
+    },
+    {
+      "id": "moving-forest-named-sites",
+      "size": 100000,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 linked 1",
+      "fresh": "scan",
+      "repair": "named",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 0,
+        "sustained": 0,
+        "startup": 0.54,
+        "speedup": 34.54
+      }
+    },
+    {
+      "id": "moving-forest-named-sites",
+      "size": 1000000,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 linked 1",
+      "fresh": "scan",
+      "repair": "named",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 0,
+        "sustained": 0,
+        "startup": 0.55,
+        "speedup": 98.62
+      }
+    },
+    {
+      "id": "moving-forest-stable-tree",
+      "size": 10000,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 tree 3",
+      "fresh": "scan",
+      "repair": "tree",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 4,
+        "sustained": null,
+        "startup": 1.59,
+        "speedup": 0.69
+      }
+    },
+    {
+      "id": "moving-forest-stable-tree",
+      "size": 50000,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 tree 3",
+      "fresh": "scan",
+      "repair": "tree",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.26,
+        "speedup": 2.16
+      }
+    },
+    {
+      "id": "moving-forest-stable-tree",
+      "size": 100000,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 tree 3",
+      "fresh": "scan",
+      "repair": "tree",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 0,
+        "sustained": 0,
+        "startup": 0.98,
+        "speedup": 5.37
+      }
+    },
+    {
+      "id": "moving-forest-stable-tree",
+      "size": 1000000,
+      "grade": "Evidence",
+      "steps": 120,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-forest {mode} {client} {n} 0 {seed} 120 tree 3",
+      "fresh": "scan",
+      "repair": "tree",
+      "format": "json",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.1,
+        "speedup": 26.15
+      }
+    },
+    {
+      "id": "dense-matrix-multiplication-edit-a",
+      "size": 128,
+      "grade": "Well polished",
+      "steps": 32,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-matrix {seed} {n} A {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.21,
+        "speedup": 4.12
+      }
+    },
+    {
+      "id": "dense-matrix-multiplication-edit-a",
+      "size": 256,
+      "grade": "Well polished",
+      "steps": 32,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-matrix {seed} {n} A {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 0,
+        "sustained": 0,
+        "startup": 0.99,
+        "speedup": 9.19
+      }
+    },
+    {
+      "id": "dense-matrix-multiplication-edit-a",
+      "size": 512,
+      "grade": "Well polished",
+      "steps": 32,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-matrix {seed} {n} A {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.47,
+        "speedup": 13.95
+      }
+    },
+    {
+      "id": "dense-matrix-multiplication-edit-b",
+      "size": 128,
+      "grade": "Well polished",
+      "steps": 32,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-matrix {seed} {n} B {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 2,
+        "sustained": 2,
+        "startup": 1.72,
+        "speedup": 4.74
+      }
+    },
+    {
+      "id": "dense-matrix-multiplication-edit-b",
+      "size": 256,
+      "grade": "Well polished",
+      "steps": 32,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-matrix {seed} {n} B {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.22,
+        "speedup": 9.53
+      }
+    },
+    {
+      "id": "dense-matrix-multiplication-edit-b",
+      "size": 512,
+      "grade": "Well polished",
+      "steps": 32,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-matrix {seed} {n} B {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.07,
+        "speedup": 15.09
+      }
+    },
+    {
+      "id": "quadtree-construction-clustered",
+      "size": 100000,
+      "grade": "Well polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-quad {seed} {n} clustered {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.2,
+        "speedup": 21.89
+      }
+    },
+    {
+      "id": "quadtree-construction-clustered",
+      "size": 1000000,
+      "grade": "Well polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-quad {seed} {n} clustered {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.05,
+        "speedup": 70.89
+      }
+    },
+    {
+      "id": "quadtree-construction-uniform",
+      "size": 100000,
+      "grade": "Well polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-quad {seed} {n} uniform {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.5,
+        "speedup": 24.09
+      }
+    },
+    {
+      "id": "quadtree-construction-uniform",
+      "size": 1000000,
+      "grade": "Well polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-quad {seed} {n} uniform {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.23,
+        "speedup": 66.23
+      }
+    },
+    {
+      "id": "quickhull-isolated-pivots-uniform-disk",
+      "size": 10000,
+      "grade": "Well polished",
+      "steps": 32,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-hull {seed} {n} disk 7 {client} {mode} pivot ordinary pivot",
+      "fresh": "fresh",
+      "repair": "isolate",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 2,
+        "sustained": 2,
+        "startup": 1.91,
+        "speedup": 8.03
+      }
+    },
+    {
+      "id": "quickhull-isolated-pivots-uniform-disk",
+      "size": 50000,
+      "grade": "Well polished",
+      "steps": 32,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-hull {seed} {n} disk 7 {client} {mode} pivot ordinary pivot",
+      "fresh": "fresh",
+      "repair": "isolate",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.08,
+        "speedup": 21.37
+      }
+    },
+    {
+      "id": "quickhull-isolated-pivots-gaussian",
+      "size": 10000,
+      "grade": "Well polished",
+      "steps": 32,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-hull {seed} {n} gaussian 7 {client} {mode} pivot ordinary pivot",
+      "fresh": "fresh",
+      "repair": "isolate",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 2.85,
+        "speedup": 14.04
+      }
+    },
+    {
+      "id": "quickhull-isolated-pivots-gaussian",
+      "size": 50000,
+      "grade": "Well polished",
+      "steps": 32,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-hull {seed} {n} gaussian 7 {client} {mode} pivot ordinary pivot",
+      "fresh": "fresh",
+      "repair": "isolate",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 0,
+        "sustained": 0,
+        "startup": 0.97,
+        "speedup": 28.05
+      }
+    },
+    {
+      "id": "reverse-chunked-list",
+      "size": 10000,
+      "grade": "Well polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-reversal {mode} {n} {seed} 0 {client}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "csv",
+      "ns": 1000,
+      "reference": {
+        "first": 0,
+        "sustained": 0,
+        "startup": 0.85,
+        "speedup": 3.11
+      }
+    },
+    {
+      "id": "reverse-chunked-list",
+      "size": 50000,
+      "grade": "Well polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-reversal {mode} {n} {seed} 0 {client}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "csv",
+      "ns": 1000,
+      "reference": {
+        "first": 2,
+        "sustained": 2,
+        "startup": 1.22,
+        "speedup": 7.66
+      }
+    },
+    {
+      "id": "single-name-scope-bespoke",
+      "size": 10000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-single {mode} {n} 9 {seed} {client} 1",
+      "fresh": "fresh",
+      "repair": "bespoke",
+      "format": "words",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.33,
+        "speedup": 6.36
+      }
+    },
+    {
+      "id": "single-name-scope-bespoke",
+      "size": 50000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-single {mode} {n} 9 {seed} {client} 1",
+      "fresh": "fresh",
+      "repair": "bespoke",
+      "format": "words",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.67,
+        "speedup": 25.77
+      }
+    },
+    {
+      "id": "single-name-scope-bespoke",
+      "size": 100000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-single {mode} {n} 9 {seed} {client} 1",
+      "fresh": "fresh",
+      "repair": "bespoke",
+      "format": "words",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.59,
+        "speedup": 40.3
+      }
+    },
+    {
+      "id": "eight-name-scope-bespoke",
+      "size": 10000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-scope {mode} {n} 9 {seed} {client} 8",
+      "fresh": "fresh",
+      "repair": "bespoke",
+      "format": "words",
+      "ns": 1000,
+      "reference": {
+        "first": 2,
+        "sustained": 2,
+        "startup": 2.12,
+        "speedup": 6.68
+      }
+    },
+    {
+      "id": "eight-name-scope-bespoke",
+      "size": 50000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-scope {mode} {n} 9 {seed} {client} 8",
+      "fresh": "fresh",
+      "repair": "bespoke",
+      "format": "words",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.93,
+        "speedup": 22.52
+      }
+    },
+    {
+      "id": "eight-name-scope-bespoke",
+      "size": 100000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-scope {mode} {n} 9 {seed} {client} 8",
+      "fresh": "fresh",
+      "repair": "bespoke",
+      "format": "words",
+      "ns": 1000,
+      "reference": {
+        "first": 2,
+        "sustained": 2,
+        "startup": 2.09,
+        "speedup": 34.83
+      }
+    },
+    {
+      "id": "single-name-scope-general",
+      "size": 10000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-single {mode} {n} 9 {seed} {client} 1",
+      "fresh": "fresh",
+      "repair": "general",
+      "format": "words",
+      "ns": 1000,
+      "reference": {
+        "first": 2,
+        "sustained": 2,
+        "startup": 2.01,
+        "speedup": 7.11
+      }
+    },
+    {
+      "id": "single-name-scope-general",
+      "size": 50000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-single {mode} {n} 9 {seed} {client} 1",
+      "fresh": "fresh",
+      "repair": "general",
+      "format": "words",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.78,
+        "speedup": 24.34
+      }
+    },
+    {
+      "id": "single-name-scope-general",
+      "size": 100000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-single {mode} {n} 9 {seed} {client} 1",
+      "fresh": "fresh",
+      "repair": "general",
+      "format": "words",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.96,
+        "speedup": 36.75
+      }
+    },
+    {
+      "id": "eight-name-scope-general",
+      "size": 10000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-scope {mode} {n} 9 {seed} {client} 8",
+      "fresh": "fresh",
+      "repair": "general",
+      "format": "words",
+      "ns": 1000,
+      "reference": {
+        "first": 2,
+        "sustained": 2,
+        "startup": 2.08,
+        "speedup": 6.4
+      }
+    },
+    {
+      "id": "eight-name-scope-general",
+      "size": 50000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-scope {mode} {n} 9 {seed} {client} 8",
+      "fresh": "fresh",
+      "repair": "general",
+      "format": "words",
+      "ns": 1000,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 2.04,
+        "speedup": 21.42
+      }
+    },
+    {
+      "id": "eight-name-scope-general",
+      "size": 100000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        17,
+        42,
+        73
+      ],
+      "command": "adapton-bench-scope {mode} {n} 9 {seed} {client} 8",
+      "fresh": "fresh",
+      "repair": "general",
+      "format": "words",
+      "ns": 1000,
+      "reference": {
+        "first": 3,
+        "sustained": 3,
+        "startup": 1.99,
+        "speedup": 26.18
+      }
+    },
+    {
+      "id": "mergesort-tree-10",
+      "size": 100000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-demand {seed} 10 {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 3,
+        "sustained": 3,
+        "startup": 3.31,
+        "speedup": 15.79
+      }
+    },
+    {
+      "id": "mergesort-tree-full-demand-100",
+      "size": 100000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-demand {seed} 100 {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 4,
+        "sustained": 4,
+        "startup": 4.26,
+        "speedup": 4.6
+      }
+    },
+    {
+      "id": "mergesort-tree-25",
+      "size": 100000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-demand {seed} 25 {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 4,
+        "sustained": 4,
+        "startup": 3.88,
+        "speedup": 6.21
+      }
+    },
+    {
+      "id": "mergesort-tree-50",
+      "size": 100000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-demand {seed} 50 {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 4,
+        "sustained": 4,
+        "startup": 4.27,
+        "speedup": 3.47
+      }
+    },
+    {
+      "id": "mergesort-tree-first-chunk",
+      "size": 100000,
+      "grade": "Polished",
+      "steps": 128,
+      "seeds": [
+        12345,
+        12346,
+        12347
+      ],
+      "command": "adapton-bench-demand {seed} first {client} {mode}",
+      "fresh": "fresh",
+      "repair": "adapton",
+      "format": "words",
+      "ns": 1,
+      "reference": {
+        "first": 1,
+        "sustained": 1,
+        "startup": 1.49,
+        "speedup": 39.17
+      }
+    }
+  ]
+}

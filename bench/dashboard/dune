@@ -1,0 +1,4 @@
+(install
+ (package adapton-bench)
+ (section bin)
+ (files (replay.py as adapton-bench-replay-ocaml)))

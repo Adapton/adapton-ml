@@ -1,5 +1,7 @@
 (copy_files ../clock_ns.c)
 (executable
  (name main)
+ (public_name adapton-bench-anderson-blocks)
+ (package adapton-bench)
  (libraries adapton)
  (foreign_stubs (language c) (names clock_ns)))

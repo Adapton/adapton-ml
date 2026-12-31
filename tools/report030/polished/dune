@@ -1,4 +1,6 @@
 (executables
  (names scope single reversal)
- (enabled_if (= %{profile} report030))
+ (public_names adapton-bench-scope adapton-bench-single adapton-bench-reversal)
+ (package adapton-bench)
+ (optional)
  (libraries adapton incremental))

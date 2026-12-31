@@ -2,7 +2,6 @@ open Replay
 open Adapton
 module T=Level_tree
 type point={id:int;x:int;y:int;mark:bool}
-type block=point array * int
 type quad=Bucket of int * point array | Fork of quad array
 type node=Points of point array | Children of node cell option array
 let vacant=Bucket(0,[||])

@@ -1,4 +1,6 @@
 (executable
  (name demand)
- (enabled_if (= %{profile} report030))
+ (public_name adapton-bench-demand)
+ (package adapton-bench)
+ (optional)
  (libraries adapton incremental mtime.clock.os))

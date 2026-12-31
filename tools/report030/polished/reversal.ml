@@ -4,7 +4,6 @@ open Adapton
 module T=Level_tree
 module L=Stdlib.List
 type item = (int * int) * Symbol.t
-type block = int * item array
 let reverse (missing,a) =
  let n=Array.length a in
  Array.init (if missing<0 then n else n-1) (fun i->

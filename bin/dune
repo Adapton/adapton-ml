@@ -1,3 +1,5 @@
 (executable
  (name report92)
+ (public_name adapton-bench-report92)
+ (package adapton-bench)
  (libraries adapton unix))

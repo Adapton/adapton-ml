@@ -188,7 +188,7 @@ let materialize (head,b,nil,stop) =
  let start=slot head in
  if moved && snd b.base.(0)*n+start<stop then
    Dynarray.add_last kept (head,lnot(snd b.base.(0)));
- iter_leaf b (fun j ((s,x) as item)->
+ iter_leaf b (fun j ((_s,x) as item)->
    if x*n+start+j<stop then
     if moved && j=0 then (
      let rec below i=let u=Symbol.call head (Symbol.nat i)in

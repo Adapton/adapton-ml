@@ -1,15 +1,21 @@
 (executable
  (name consensus)
+ (public_name adapton-bench-consensus)
+ (package adapton-bench)
  (modules consensus)
  (libraries adapton unix))
 
 (executable
  (name typecheck)
+ (public_name adapton-bench-typecheck)
+ (package adapton-bench)
  (modules typecheck grid)
  (libraries adapton unix))
 
 (executable
  (name listtree)
+ (public_name adapton-bench-listtree)
+ (package adapton-bench)
  (modules listtree)
  (libraries adapton unix))
 

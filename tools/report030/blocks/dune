@@ -1,4 +1,6 @@
 (executables
  (names matrix quad)
- (enabled_if (= %{profile} report030))
+ (public_names adapton-bench-matrix adapton-bench-quad)
+ (package adapton-bench)
+ (optional)
  (libraries adapton incremental mtime.clock.os))

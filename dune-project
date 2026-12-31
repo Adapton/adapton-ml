@@ -11,3 +11,13 @@
  (synopsis "Incremental computation in OCaml with named thunks, change propagation and Standing Demand")
  (description "Adapton tracks dependencies between named cells and thunks in a demanded computation graph. After an edit, force a root on demand or keep a group of roots current at batch boundaries with Standing Demand. Includes projected reads, incremental hash tries, loops, reductions and merge sort. Implements Adapton standard v10 with the v8 repair counters and settled checkpoints.")
  (depends (ocaml (>= 4.14))))
+
+(package
+ (name adapton-bench)
+ (synopsis "Executable Adapton benchmarks and independent answer checks")
+ (description "Native benchmark drivers for sorted demand, scope, reversal, matrices, point trees, QuickHull and the Anderson suite.")
+ (depends
+  (ocaml (>= 5.2))
+  (adapton (= :version))
+  (incremental (>= v0.17.0))
+  (mtime (>= 2.2.0))))
